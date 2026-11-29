@@ -1,0 +1,11 @@
+# Allow-list: only the generator and its docs are published.
+/*
+!/geoshell/
+!/README.md
+!/requirements.txt
+!/LICENSE
+!/.gitignore
+
+__pycache__/
+*.pyc
+.DS_Store

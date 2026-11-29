@@ -1,0 +1,123 @@
+# geoshell
+
+A 1.5 m 3D-printed relief globe: 320 tiles of real land and sea-floor terrain, printed standing up as thin
+shells, held on a geodesic frame by steel pins and magnets.
+
+`geoshell` turns NOAA's ETOPO 2022 elevation data into printable files: the tiles (as `.3mf`, two per plate)
+and the printed hardware that holds them (frame hubs, joint plates, strut clamps).
+
+| | |
+|---|---|
+| Size | 1500 mm across the equator, WGS84 flattening (`--diameter-mm` to change) |
+| Relief | 5x vertical exaggeration: Everest stands 5.2 mm proud (`--exaggeration`) |
+| Layout | icosahedron, each face split into 16 tiles: 320 tiles, about 220 mm on a side |
+| Data | ETOPO 2022: 30 arc-second terrain (about 0.12 mm on the globe), 0.1 mm mesh |
+| Printer | made for a 256 x 256 mm bed (Bambu Lab P2S), PETG |
+
+## How the tiles work
+
+* **Shells.** Each tile is the terrain over a thin, smooth back (at least 4 mm thick), not a solid wedge. The
+  back is fitted to the terrain, and neighbouring tiles share exactly the same back along their common edge,
+  so the seam walls meet face to face.
+* **Printed standing.** Each tile stands on one of its side walls, so the terrain is drawn by the outer walls
+  of thin layers: no contour steps on gentle slopes. The wall it stands on is chosen to put steep undersides
+  where the curvature leans them back.
+* **Pairs.** Two tiles stand back to back on one plate, offset so their tops pass each other, braced by one
+  fin that snaps off. Everything that touches the print (fins, tabs, pads, seams) is on the hidden backs.
+* **Mounting.** Each tile has three 8 x 8 mm steel pins glued into pockets on its back. The pins land on
+  magnets in printed plates at the frame's joints, so a tile pulls straight off and pushes straight back on.
+  The pin pockets and the posts around them are shaped to print without supports (45 degree roofs and sides).
+* **Labels.** Each tile's number and a north arrow are V-carved into its back; each joint plate and strut
+  stalk carries its joint's number.
+
+## Setup
+
+Python 3.10 or newer:
+
+    pip install -r requirements.txt
+    python -m geoshell data
+
+`data` downloads ETOPO 2022 into `./data`: the 1 arc-minute GeoTIFF (466 MB), and the 15 arc-second release,
+tile by tile, averaged into one 30 arc-second grid (1.9 GB). The 15" tiles are deleted as they are used, so
+the disk never holds more than the grid plus one tile. It takes hours; if it stops, run it again and it picks
+up where it left off. It needs `curl`.
+
+Memory: a pair at full detail is about 12 million triangles and needs about 5 GB while it builds.
+
+## Commands
+
+    python -m geoshell find 46.5 10               # which tile covers a place (prints 00-12: the Alps)
+    python -m geoshell tiles 00-12 00-13          # a pair -> build/tiles/shellpair_00-12_00-13_offset20_1fins.3mf
+    python -m geoshell tiles 14-11                # one tile on its own, with its own fins
+    python -m geoshell tiles 00-12 00-13 --spacing 0.3   # a quick, coarse look
+    python -m geoshell hubs                       # build/hubs: hub bodies, caps, lids, pin plugs
+    python -m geoshell joints --tile 00-12        # build/joints: the plates and stalks or spacers under a tile
+    python -m geoshell joints --all               # every joint on the globe
+    python -m geoshell pinguide                   # build/jigs: guides for gluing the tile pins (18: six tiles)
+
+Tile ids run from `00-00` to `19-15` (icosahedron face, then tile). Polar tiles (one corner on a pole) are
+not supported yet. A pair takes a few minutes to build; the same inputs always give the same files.
+
+Options for every command: `--data-dir` (default `./data`), `--diameter-mm`, `--exaggeration`.
+
+## Printing
+
+Tested on a Bambu Lab P2S, PETG, 0.4 mm nozzle:
+
+* **Layer height:** 0.08 mm for tiles with land (mountains keep their detail), 0.16 mm for open ocean and very
+  flat land (about 40% faster, and the smoother sea floor prints better).
+* Sparse infill 10% rectilinear, 3 walls, no brim, **supports off**.
+* **Seam position: Nearest.** The file paints the seams onto the backs, but Bambu Studio's desktop app ignores
+  painting in files it didn't write. Check the seam preview: nothing should land on the terrain.
+* Top shell layers: 16 at 0.08 mm, 8 at 0.16 mm (the same 1.28 mm either way).
+* A land pair at 0.08 mm takes about 17-19 hours and 172-180 g; an ocean pair at 0.16 mm about 11 hours and
+  183 g. Prints have run 5-15% longer than the slicer's estimate.
+* The fin and tabs snap off by hand; the marks they leave are on the backs, inside the globe.
+
+## The frame and hardware
+
+* 42 printed hubs (30 six-way, 10 five-way, 2 polar) joined by 120 aluminium struts (16 mm tube). A 4 x 30 mm
+  steel pin through each strut end sets its position in its hub; a printed plug on top of each pin, under the
+  hub's lid, keeps it centred. M3 x 35 bolts and nuts clamp each hub's cap.
+* Joint plates at every tile corner: on a spacer over a hub (M5 x 35 into the hub), or on a stalk clamped to the
+  middle of a strut (two M3 x 20, a 4 x 30 locating pin through the strut). Each plate holds 10 x 3 mm magnets
+  on 0.5 mm shims.
+* **Gluing the pins:** a printed guide holds each pin on a magnet at the right depth (4 mm out) and lean.
+  Put epoxy in the three pockets of a tile, press a guide (pin in it) onto each post with its arrow toward the
+  tile's centre, and leave it to cure. With 18 guides, one mix of epoxy does six tiles.
+* Hole sizes for screws that cut their own thread in PETG (M5: 4.6 mm, M3: 2.7 mm) and for sliding pins
+  (4.4 mm) were set with printed test pieces.
+
+## Status
+
+What has been printed and works: tile pairs on land at 0.08 mm and on the ocean floor at 0.16 mm (the edges
+of neighbouring tiles match in curvature and terrain), the volcano-shaped pin posts, the V-carved labels, the
+hub, and the screw and pin fits.
+
+Not yet proven:
+
+* The hub's load test (a strut carries up to about 300 N), and the strut clamp and stalk.
+* Polar tiles, the polar hubs' fixings to the axle, and the stand: not in this release.
+* The strut specification (lengths and hole positions) is not in this release yet.
+* Other sizes: `--diameter-mm 750` builds, but nobody has printed one. The pins, magnets, plates and shell
+  thickness stay the same size, so small tiles are relatively thick and their fins short.
+
+## Code
+
+| Module | |
+|---|---|
+| `geometry.py` | configuration, the tile layout, elevation data, each tile's solid mesh |
+| `joints.py` | the joint plan (every tile's base plane and pins) and the joint parts |
+| `standing.py` | choosing the wall a tile stands on; pin pockets reshaped for printing standing |
+| `shell.py` | the fitted back, posts, labels, cutting the shell, seam painting, 3MF writing |
+| `pair.py` | pairs and single tiles: placement, the fin, cleanup |
+| `hub.py` | frame hubs, lids, pin plugs |
+| `jig.py` | the pin-gluing guide |
+| `data.py` | downloading and building the elevation grids |
+
+Elevation data: NOAA National Centers for Environmental Information, ETOPO 2022 15 Arc-Second Global Relief
+Model, https://doi.org/10.25921/fd45-gt74
+
+## License
+
+MIT: see `LICENSE`. The ETOPO 2022 data is public domain (NOAA).
