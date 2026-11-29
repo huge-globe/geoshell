@@ -1,0 +1,31 @@
+{
+    "fan_max_speed" : [
+        "80"
+    ],
+    "filament_extruder_variant" : [
+        "Direct Drive Standard",
+        "Direct Drive High Flow",
+        "Direct Drive E3D High Flow"
+    ],
+    "filament_max_volumetric_speed" : [
+        "12",
+        "nil",
+        "nil"
+    ],
+    "filament_scarf_seam_type" : [
+        "all"
+    ],
+    "filament_settings_id" : "geoshell PETG Basic",
+    "from" : "User",
+    "inherits" : "Bambu PETG Basic @BBL P2S 0.4 nozzle",
+    "name" : "geoshell PETG Basic",
+    "nozzle_temperature" : [
+        "240",
+        "nil",
+        "nil"
+    ],
+    "slow_down_layer_time" : [
+        "8"
+    ],
+    "version" : "2.8.0.6"
+}

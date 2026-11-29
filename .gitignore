@@ -5,6 +5,7 @@
 !/requirements.txt
 !/LICENSE
 !/docs/
+!/presets/
 !/.gitignore
 
 __pycache__/

@@ -85,6 +85,11 @@ Options for every command: `--data-dir` (default `./data`), `--diameter-mm`, `--
 These are the settings every tile so far was printed with: Bambu Lab P2S, 0.4 mm nozzle, Textured PEI plate,
 Bambu Studio 2.08, Bambu PETG Basic.
 
+**Presets to import:** the [`presets/`](presets) folder has them ready-made for Bambu Studio: in Bambu Studio,
+**File > Import > Import Configs...** and pick the three `.json` files. You get two process presets,
+"geoshell 0.08mm Vertical Tiles" and "geoshell 0.16mm Vertical Tiles", and a filament preset, "geoshell PETG
+Basic". They build on Bambu's own P2S presets, so for another printer, copy the settings from the tables below.
+
 **Layer height:** 0.08 mm for tiles with land (mountains keep their detail); 0.16 mm for open ocean and very
 flat land (about 40% faster, and gentle slopes print smoother and glossier).
 
