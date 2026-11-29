@@ -7,6 +7,22 @@ shells, held on a geodesic frame by steel pins and magnets.
   alt="A relief tile of the Alps printing standing up on a Bambu Lab P2S"><br>
 <sub>A pair of land tiles printing standing up, 0.08 mm layers. The second tile stands behind the first.</sub></p>
 
+## Where are the .3mf / .stl files?
+
+There aren't any here, on purpose. Each pair of tiles is a 105-125 MB `.3mf` (about 12 million triangles), and
+the whole globe is 160 pairs: roughly 18 GB, which is too big for GitHub (a single file can't exceed 100 MB).
+And most people want a different size anyway. So this repo has the code that makes them, and you build the
+tiles you want, at the size you want. Your first tile, from nothing:
+
+    git clone https://github.com/huge-globe/geoshell && cd geoshell
+    pip install -r requirements.txt
+    python -m geoshell data                  # one time: downloads ~2.4 GB of elevation data (takes hours, resumable)
+    python -m geoshell find 46.5 10          # which tile covers a place -> 00-12 (the Alps)
+    python -m geoshell tiles 00-12 00-13     # -> build/tiles/shellpair_00-12_00-13_offset20_1fins.3mf
+
+Open the `.3mf` in Bambu Studio (or any slicer), set **Seam position: Nearest** and supports off, and print
+(more under [Printing](#printing)). For a half-size globe, add `--diameter-mm 750` before `tiles`.
+
 `geoshell` turns NOAA's ETOPO 2022 elevation data into printable files: the tiles (as `.3mf`, two per plate)
 and the printed hardware that holds them (frame hubs, joint plates, strut clamps).
 
