@@ -4,6 +4,7 @@
 !/README.md
 !/requirements.txt
 !/LICENSE
+!/docs/
 !/.gitignore
 
 __pycache__/

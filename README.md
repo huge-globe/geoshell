@@ -3,6 +3,10 @@
 A 1.5 m 3D-printed relief globe: 320 tiles of real land and sea-floor terrain, printed standing up as thin
 shells, held on a geodesic frame by steel pins and magnets.
 
+<p align="center"><img src="docs/alps_printing.jpg" width="420"
+  alt="A relief tile of the Alps printing standing up on a Bambu Lab P2S"><br>
+<sub>A pair of land tiles printing standing up, 0.08 mm layers. The second tile stands behind the first.</sub></p>
+
 `geoshell` turns NOAA's ETOPO 2022 elevation data into printable files: the tiles (as `.3mf`, two per plate)
 and the printed hardware that holds them (frame hubs, joint plates, strut clamps).
 
