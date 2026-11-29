@@ -21,7 +21,7 @@ tiles you want, at the size you want. Your first tile, from nothing:
     python -m geoshell tiles 00-12 00-13     # -> build/tiles/shellpair_00-12_00-13_offset20_1fins.3mf
 
 Open the `.3mf` in Bambu Studio (or any slicer), set **Seam position: Nearest** and supports off, and print
-(more under [Printing](#printing)). For a half-size globe, add `--diameter-mm 750` before `tiles`.
+(the full settings are under [Printing](#printing)). For a half-size globe, add `--diameter-mm 750` before `tiles`.
 
 `geoshell` turns NOAA's ETOPO 2022 elevation data into printable files: the tiles (as `.3mf`, two per plate)
 and the printed hardware that holds them (frame hubs, joint plates, strut clamps).
@@ -82,14 +82,37 @@ Options for every command: `--data-dir` (default `./data`), `--diameter-mm`, `--
 
 ## Printing
 
-Tested on a Bambu Lab P2S, PETG, 0.4 mm nozzle:
+These are the settings every tile so far was printed with: Bambu Lab P2S, 0.4 mm nozzle, Textured PEI plate,
+Bambu Studio 2.08, Bambu PETG Basic.
 
-* **Layer height:** 0.08 mm for tiles with land (mountains keep their detail), 0.16 mm for open ocean and very
-  flat land (about 40% faster, and the smoother sea floor prints better).
-* Sparse infill 10% rectilinear, 3 walls, no brim, **supports off**.
-* **Seam position: Nearest.** The file paints the seams onto the backs, but Bambu Studio's desktop app ignores
-  painting in files it didn't write. Check the seam preview: nothing should land on the terrain.
-* Top shell layers: 16 at 0.08 mm, 8 at 0.16 mm (the same 1.28 mm either way).
+**Layer height:** 0.08 mm for tiles with land (mountains keep their detail); 0.16 mm for open ocean and very
+flat land (about 40% faster, and gentle slopes print smoother and glossier).
+
+**Process.** Start from Bambu's **"0.08mm High Quality @BBL P2S"** for both (for 0.16 mm, change only the
+layer height and the top layers, so the slower high-quality speeds stay), then change:
+
+| Setting | 0.08 mm | 0.16 mm |
+|---|---|---|
+| Layer height | 0.08 | 0.16 |
+| Wall loops | 3 | 3 |
+| Top shell layers | 16 | 8 (the same 1.28 mm) |
+| Bottom shell layers | 4 | 4 |
+| Sparse infill | 10%, Rectilinear | 10%, Rectilinear |
+| Infill combination | on | on |
+| Thick bridges | on | on |
+| Top surface speed | 100 mm/s | 100 mm/s |
+| **Seam position** | **Nearest** | **Nearest** |
+| Brim | none | none |
+| Supports | off | off |
+
+**Filament:** Bambu PETG Basic, then change: nozzle 240 °C, max fan speed 80%, max volumetric speed
+12 mm³/s, slow down for layers under 8 s, scarf seams on all walls. Bed at the PETG default (70 °C).
+
+Notes:
+
+* **Why Seam: Nearest:** the file paints the seams onto the backs, but Bambu Studio's desktop app ignores
+  painting in files it didn't write, and the default seam lands on the terrain. Check the seam preview:
+  nothing should be on the terrain.
 * A land pair at 0.08 mm takes about 17-19 hours and 172-180 g; an ocean pair at 0.16 mm about 11 hours and
   183 g. Prints have run 5-15% longer than the slicer's estimate.
 * The fin and tabs snap off by hand; the marks they leave are on the backs, inside the globe.
