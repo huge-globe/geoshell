@@ -3,9 +3,10 @@
 A 1.5 m 3D-printed relief globe: 320 tiles of real land and sea-floor terrain, printed standing up as thin
 shells, held on a geodesic frame by steel pins and magnets.
 
-<p align="center"><img src="docs/alps_printing.jpg" width="420"
-  alt="A relief tile of the Alps printing standing up on a Bambu Lab P2S"><br>
-<sub>A pair of land tiles printing standing up, 0.08 mm layers. The second tile stands behind the first.</sub></p>
+<p align="center"><img src="docs/scandinavia_pair.jpg" width="440"
+  alt="Two white relief tiles standing on a printer's build plate: Norway's coast in front, the back of the second tile behind"><br>
+<sub>Tiles 00-07 (Norway's coast and Lofoten) and 00-08, just off the printer, still standing as they were printed.
+The round posts on the far tile's back take its steel pins.</sub></p>
 
 ## Where are the .3mf / .stl files?
 
@@ -39,6 +40,11 @@ and the printed hardware that holds them (frame hubs, joint plates, strut clamps
 * **Shells.** Each tile is the terrain over a thin, smooth back (at least 4 mm thick), not a solid wedge. The
   back is fitted to the terrain, and neighbouring tiles share exactly the same back along their common edge,
   so the seam walls meet face to face.
+
+  <p align="center"><img src="docs/scandinavia_seam.jpg" width="360"
+    alt="The same two tiles laid edge to edge, with the Scandinavian mountains running across the seam"><br>
+  <sub>The same two tiles edge to edge: the mountains of Norway and Sweden run straight across the seam.</sub></p>
+
 * **Printed standing.** Each tile stands on one of its side walls, so the terrain is drawn by the outer walls
   of thin layers: no contour steps on gentle slopes. The wall it stands on is chosen to put steep undersides
   where the curvature leans them back.
