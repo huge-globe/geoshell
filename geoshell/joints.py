@@ -42,6 +42,8 @@ CENTRE_R = 17.0         # middle of the plate: the round gaps between lobes touc
 POLAR_CENTRE_R = 30.0   # polar plates: a ring round the axle
 SCREW_HOLE = 5.5        # M5 clearance through the plate and spacer
 SHIM_T = 0.5            # the plate's magnet recess is designed for one of these under the magnet
+WASHER = 0.9            # an M5 flat washer under every plate (sold as 1 mm, measured 0.8-0.9): take it out to lower
+                        # a joint, add 0.1/0.2/0.5 mm shims to raise it. Stalks and spacers are this much shorter
 SPACER_R = 12.0
 POLAR_SPACER_R = 20.0
 COLLAR_R = 35.0         # south-pole collar
@@ -49,7 +51,8 @@ COLLAR_H = 8.0
 COLLAR_BORE = 25.6
 # stalk and clamp cap: printed without bridges or overhangs past 45 degrees
 STALK_R = 9.0
-PILOT_D = 4.6           # M5 thread-forming hole in the stalk's head (printed upright; 4.4 is very hard to drive)
+PILOT_D = 4.7           # M5 thread-forming hole in the stalk's head. 4.6 (the jig's pick) got harder and harder to drive
+                        # over the full 13 mm of an M5 x 20, very hard at the end: stripped a hex key (12-02)
 PILOT_DEPTH = 14.0
 CLAMP_R = 14.0
 CLAMP_GAP = 0.6         # gap left between the clamp halves, so the bolts squeeze the tube
@@ -67,7 +70,8 @@ PIN_L = 30.0
 PIN_UP = 10.9           # into the stalk (up into its flare and stem); the last 3 mm go into the cap
 # V-carved numbers: width, depth, glyph height
 PLATE_V = (1.1, 0.4, 5.5)     # on the plate's top face
-STALK_V = (1.0, 0.3, 5.0)     # on the stem's side: groove sides about 31 deg off the wall, so they print standing
+STALK_V = (1.6, 0.7, 6.0)     # on the stem's side: groove sides about 41 deg off the wall, so they print standing.
+                              # (1.0 x 0.3 x 5 printed too faint to read past the layer lines, 12-02)
 LABEL_HEAD_R = 5.5      # keep the plate's label outside an M5 screw head
 
 
@@ -378,7 +382,7 @@ def _clamp_frame(up, ax):
 def stalk_mesh(j, cfg):
     """The stalk in its local frame (z along the stalk axis, from the strut's axis): head at z = 12 + support length."""
     a, mid, ax = j["axis"], j["origin"], j["strut_dir"]
-    head = j["height"] - cfg.pin_out - cfg.magnet_proud - cfg.plate_t
+    head = j["height"] - cfg.pin_out - cfg.magnet_proud - cfg.plate_t - WASHER
     start = mid + a * (CLAMP_R - 2.0)
     h = head - float(start @ a)
     z_head = (CLAMP_R - 2.0) + h
@@ -494,7 +498,7 @@ def spacer_parts(j, cfg):
     """Tube between the lid on a hub's top face and the plate. The printed polar hubs have the same top."""
     a = j["axis"]
     hub_top = hub_radius(cfg) + HUB_TOP + HUB_LID_T
-    bottom = j["height"] - cfg.pin_out - cfg.magnet_proud - cfg.plate_t
+    bottom = j["height"] - cfg.pin_out - cfg.magnet_proud - cfg.plate_t - WASHER
     r_out, hole = (POLAR_SPACER_R, AXLE_CLEAR / 2) if j["polar"] else (SPACER_R, SCREW_HOLE / 2)
     return [tube(a * hub_top, a, bottom - hub_top, r_out, hole)], bottom - hub_top
 

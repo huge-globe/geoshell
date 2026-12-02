@@ -243,7 +243,13 @@ def write_hubs(cfg: G.Config, out_dir: str, say=print):
         for name, m in ((stem + "_body", pb), (stem + "_cap", pc), (stem + "_lid", lid_part(h, cfg).translate([0, 0, -TOP_Z]))):
             v, f = to_arrays(m)
             G.write_stl(os.path.join(out_dir, name + ".stl"), v, f, f"globe {name}")
-        say(f"{stem} (hub {h:02d}): plugs {plug_lengths(h, cfg)}")
+        pl = sorted(plug_lengths(h, cfg))
+        if h not in polar:
+            # one hub's plugs as a single object (a row, 8 mm apart), so a print by object takes them in one go.
+            # The polar hubs, like every five-way hub, hold five short struts: they use the five-way set.
+            v, f = to_arrays(Manifold.batch_boolean([plug(L).translate([k * 8.0, 0, 0]) for k, L in enumerate(pl)], OpType.Add))
+            G.write_stl(os.path.join(out_dir, stem + "_plugs.stl"), v, f, f"globe {stem} plugs")
+        say(f"{stem} (hub {h:02d}): plugs {pl}")
     lengths = plug_lengths(six, cfg)
     for L in sorted(set(lengths)):
         nm = f"hub_pin_plug_{L:.2f}mm"

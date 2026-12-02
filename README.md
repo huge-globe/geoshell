@@ -76,7 +76,7 @@ Memory: a pair at full detail is about 12 million triangles and needs about 5 GB
     python -m geoshell tiles 00-12 00-13          # a pair -> build/tiles/shellpair_00-12_00-13_offset20_1fins.3mf
     python -m geoshell tiles 14-11                # one tile on its own, with its own fins
     python -m geoshell tiles 00-12 00-13 --spacing 0.3   # a quick, coarse look
-    python -m geoshell hubs                       # build/hubs: hub bodies, caps, lids, pin plugs
+    python -m geoshell hubs                       # build/hubs: hub bodies, caps, lids, and each hub's set of pin plugs
     python -m geoshell joints --tile 00-12        # build/joints: the plates and stalks or spacers under a tile
     python -m geoshell joints --all               # every joint on the globe
     python -m geoshell pinguide                   # build/jigs: guides for gluing the tile pins (18: six tiles)
@@ -134,13 +134,18 @@ Notes:
   steel pin through each strut end sets its position in its hub; a printed plug on top of each pin, under the
   hub's lid, keeps it centred. M3 x 35 bolts and nuts clamp each hub's cap.
 * Joint plates at every tile corner: on a spacer over a hub (M5 x 35 into the hub), or on a stalk clamped to the
-  middle of a strut (two M3 x 20, a 4 x 30 locating pin through the strut). Each plate holds 10 x 3 mm magnets
-  on 0.5 mm shims.
+  middle of a strut (two M3 x 20, a 4 x 30 locating pin through the strut), held by an M5 screw (x 20 into a
+  stalk). Each plate holds 10 x 3 mm magnets on 0.5 mm shims.
+* **Adjusting a joint:** every plate sits on an M5 flat washer (sold as 1 mm, about 0.9 mm measured); the stalks
+  and spacers are made that much shorter. Take the washer out to lower a joint, add 0.1, 0.2 or 0.5 mm stainless
+  shims to raise it, until the seams round it close.
 * **Gluing the pins:** a printed guide holds each pin on a magnet at the right depth (4 mm out) and lean.
   Put epoxy in the three pockets of a tile, press a guide (pin in it) onto each post with its arrow toward the
   tile's centre, and leave it to cure. With 18 guides, one mix of epoxy does six tiles.
-* Hole sizes for screws that cut their own thread in PETG (M5: 4.6 mm, M3: 2.7 mm) and for sliding pins
-  (4.4 mm) were set with printed test pieces.
+* Hole sizes for screws that cut their own thread in PETG and for sliding pins were set with printed test pieces:
+  M5 4.6 mm in the hubs, 4.7 mm in the stalks (an M5 x 20's full 13 mm of thread was very hard to drive at 4.6),
+  M3 2.7 mm, pins 4.4 mm.
+* The joint numbers are V-carved on every plate and up each stalk's stem, 0.7 mm deep, so they read easily.
 
 ## Status
 
