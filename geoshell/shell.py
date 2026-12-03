@@ -4,7 +4,9 @@
     tile's barycentric coordinates). A linear program pushes it as high as it can go while it stays at least
     SHELL_T below the terrain everywhere.
   * Corners and edges are solved first, from the global data along them only, so neighbouring tiles get exactly
-    the same back along a shared edge: the seam walls match face to face, at least SEAM_D deep.
+    the same back along a shared edge: the seam walls match face to face, at least SEAM_D deep. Edges are curves of
+    degree EDGE_DEGREE, raised to DEGREE exactly (degree elevation), so the interior gets more freedom while every
+    edge stays the curve tiles printed before have.
   * Every pin pocket sits in a solid post reaching back to the solid tile's flat base, shaped like a volcano
     (45 degree sides) so it prints standing without support.
   * The tile's number and a north arrow are V-carved into the back, readable from inside the globe.
@@ -25,7 +27,10 @@ from . import standing as SU
 
 SHELL_T = 4.0        # least thickness under the terrain, mm
 SEAM_D = 4.0         # least depth of the seam walls below the terrain, mm
-DEGREE = 6           # Bezier degree of the back: higher follows the terrain more closely
+DEGREE = 10          # Bezier degree of the back's patch: more control points inside the tile, so it can follow
+                     # the terrain locally (at 6 there were only 10 interior points, and one tight spot made whole
+                     # corners sag: 16-04 had a lump 10.7 mm thick. 10 saves about 5% of a shell, up to 17%)
+EDGE_DEGREE = 6      # the edge curves, shared with neighbours: kept at 6, the degree the first tiles printed with
 CORNER_R = 20.0      # a corner sits SEAM_D below the lowest terrain within this radius of it
 CELL = 1.5           # terrain samples for the fit: the lowest point in each cell this size
 POST_WALL = 3.0      # posts: this much round each pin pocket
@@ -60,6 +65,16 @@ def bary(U, corners):
     return W / W.sum(1, keepdims=True)
 
 
+def elevate(c, d):
+    """Bezier control values of a curve, rewritten at a higher degree d: exactly the same curve."""
+    c = np.asarray(c, float)
+    while len(c) - 1 < d:
+        n = len(c)                                  # raising degree n - 1 to n
+        i = np.arange(1, n)
+        c = np.concatenate([c[:1], (i / n) * c[i - 1] + (1 - i / n) * c[i], c[-1:]])
+    return c
+
+
 def bern1(s, d):
     f = math.factorial
     return np.stack([f(d) / (f(k) * f(d - k)) * (1 - s) ** (d - k) * s ** k for k in range(d + 1)], axis=1)
@@ -83,7 +98,7 @@ def _lp_max(A, b, n, lo=None):
 class Back:
     """Solves corners and edges from the global data (so neighbours agree), then each tile's interior."""
 
-    def __init__(self, cfg, glob, d=DEGREE):
+    def __init__(self, cfg, glob, d=EDGE_DEGREE):
         self.cfg, self.glob, self.d = cfg, glob, d
         self.corners, self.edges = {}, {}
 
@@ -125,14 +140,15 @@ class Back:
         return (ctrl[::-1] if flip else ctrl), slack
 
     def tile(self, corners, top):
-        """Control values for one tile, given its terrain points `top` (globe mm)."""
-        d = self.d
+        """Control values (degree DEGREE) for one tile, given its terrain points `top` (globe mm)."""
+        d = DEGREE
         idx = multi_index(d)
         ctrl = np.full(len(idx), np.nan)
         slacks = []
         for a in range(3):                                  # the three edges: exponent of the third corner is 0
             b = (a + 1) % 3
             ev, sl = self.edge(corners[a], corners[b])
+            ev = elevate(ev, d)                             # the same curve, written at the patch's degree
             slacks.append(sl)
             for k in range(d + 1):                          # k steps from corner a towards b
                 e = [0, 0, 0]; e[a] = d - k; e[b] = k
