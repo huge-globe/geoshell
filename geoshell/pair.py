@@ -27,6 +27,10 @@ from . import standing as SU
 
 MOVE_KEYS = ("K", "keep0", "keep_gap", "keep_tab", "text_clear")
 FIN_DEPTH = 25.0     # a fin end runs at most about this deep into a tile's hollow
+FIN_CENTRE_W = 5.0   # fin placement: mm of fin height traded for each mm nearer the point midway between the two
+                     # tiles' peaks. The fin belongs there; it moves off only if a pin post is in the way (the label
+                     # moves instead: relabel). It once stood 42 mm off 16-06's peak, near its edge, holding little.
+LABEL_EDGE = 16.0    # a moved label stays this far inside the tile's edges (clear of the posts at the corners)
 MIN_SPAN = 2.0       # a fin stops 1 mm below where less than this separates the two backs
 GLOBAL_60S = "ETOPO_2022_v1_60s_N90W180_surface.tif"
 GRID_30S = "etopo2022_30s_global"
@@ -68,7 +72,13 @@ def floating(v, f, plate=0.15):
     return np.where((z < nb_min - 1e-6) & (z > plate) & (nz < -0.3))[0]
 
 
+def _compose(X2, X1):
+    """3 x 4 affine X2 after X1."""
+    return np.column_stack([X2[:, :3] @ X1[:, :3], X2[:, :3] @ X1[:, 3] + X2[:, 3]])
+
+
 def move(P, X):
+    P["X"] = _compose(X, P.get("X", np.column_stack([np.eye(3), np.zeros(3)])))
     for k in MOVE_KEYS:
         P[k] = P[k].transform(X)
     P["posts_gap"] = [q.transform(X) for q in P["posts_gap"]]
@@ -129,6 +139,52 @@ def _write(out, tiles, tdirs, name, out_dir, stl, say):
     return base + ".3mf"
 
 
+def relabel(P, band_x, pad, cfg):
+    """If the tile's carved label lies in the fin's band (x within band_x +- pad, in the tile's current frame), move
+    it to the nearest spot on the back that is clear of the band, the posts and the edges. Returns the offset."""
+    bb = P["text_clear"].bounding_box()
+    if bb[3] < band_x - pad or bb[0] > band_x + pad:
+        return None
+    d = SH.DEGREE
+    Xc = _compose(P["X"], P["A"])
+    corners, ctrl, tid = P["corners"], P["ctrl"], P["tid"]
+    u = G._unit(corners.sum(0))
+    north = np.array([0, 0, 1.0]) - u[2] * u
+    N = G._unit(north) if np.linalg.norm(north) > 1e-6 else G._unit(np.cross(u, [1.0, 0, 0]))
+    X = np.cross(u, N)
+    c2 = np.array([[(c * cfg.a - u * cfg.a) @ X, (c * cfg.a - u * cfg.a) @ N] for c in corners])
+
+    def inside(pt):                                  # distance inside the tile's outline (tangent plane), mm
+        out = []
+        for i in range(3):
+            a_, b_, o = c2[i], c2[(i + 1) % 3], c2[(i + 2) % 3]
+            e = b_ - a_; n = np.array([-e[1], e[0]]) / np.linalg.norm(e)
+            if (o - a_) @ n < 0:
+                n = -n
+            out.append((pt - a_) @ n)
+        return min(out)
+    segs = SH.stroke_segments(tid)
+    xs = [p[0] for s_ in segs for p in s_]; ys = [p[1] for s_ in segs for p in s_]
+    box = [(x, y) for x in (min(xs), max(xs)) for y in (min(ys), max(ys))]
+    clip = SH.region(corners, ctrl, d, -SU.GAP - 0.5, cfg).transform(Xc)
+    posts = Manifold.batch_boolean(P["posts_gap"], OpType.Add)
+    for r in np.arange(6.0, 90.0, 3.0):
+        for ang in np.linspace(0, 2 * np.pi, 24, endpoint=False):
+            off = (r * np.cos(ang), r * np.sin(ang))
+            if min(inside(np.array([x + off[0], y + off[1]])) for x, y in box) < LABEL_EDGE:
+                continue
+            tc = SH._text_clearance(tid, corners, ctrl, d, cfg, widen=0.6, at=off).transform(Xc) ^ clip
+            tb = tc.bounding_box()
+            if not (tb[3] < band_x - pad or tb[0] > band_x + pad) or not (tc ^ posts).is_empty():
+                continue
+            new = SH._vcarve(tid, corners, ctrl, d, cfg, at=off).transform(Xc)
+            posts = Manifold.batch_boolean([q.transform(P["X"]) for q in P["posts"]], OpType.Add)
+            P["K"] = ((P["m"] ^ P["keep0"]) - new) + (P["m"] ^ posts)     # the shell again, as standing_shell cuts it
+            P["text_clear"], P["text_at"] = tc, off
+            return off
+    return "nowhere"
+
+
 def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, clear=2.0, stl=False, say=print,
                name_suffix=""):
     """Two shells back to back, one fin between them. Returns (path, info)."""
@@ -142,6 +198,13 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, c
     move(A, Xa); move(B, Xb)
     L = float(np.ptp(va[va[:, 2] < 0.5, 0]))
     dx = va[va[:, 2].argmax(), 0] - vb[vb[:, 2].argmax(), 0] + offset * L     # tops over each other, then slid
+    # the fin stands midway between the two peaks: move any label that is in its way
+    x_mid = (va[va[:, 2].argmax(), 0] + vb[vb[:, 2].argmax(), 0] + dx) / 2
+    band = SU.FIN_T / 2 + 4.0
+    for P, bx in ((A, x_mid), (B, x_mid - dx)):
+        off = relabel(P, bx, band, ctx.cfg)
+        if off is not None:
+            say(f"{P['tid']}: label moved {'off the back: no room' if off == 'nowhere' else f'by ({off[0]:.0f}, {off[1]:.0f}) mm'}, out of the fin's way")
 
     def points(K):                                     # vertices, plus centres of the big flat triangles (backs)
         me = K.to_mesh(); v = np.asarray(me.vert_properties)[:, :3]; f = np.asarray(me.tri_verts)
@@ -194,6 +257,8 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, c
             return min(top(on, xs, x) for x in xs_path) - SU.FIN_TOP
         return d, length, u_a, u_b, end_h(ona, xa, x_a, -1.0), end_h(onb, xb, x_b, 1.0)
     apex_a, apex_b = va[va[:, 2].argmax(), 0], vb[vb[:, 2].argmax(), 0]
+    x_mid = (apex_a + apex_b) / 2                       # midway between the two peaks: where the fin belongs
+    off_mid = lambda x_a, x_b: FIN_CENTRE_W * (abs(x_a - x_mid) + abs(x_b - x_mid))
     cands, too_low, blocked = [], 0, 0
     for x_a in np.arange(xa.min() + 4, xa.max() - 4, 2.0):
         for x_b in np.arange(max(xb.min() + 4, x_a - 60), min(xb.max() - 4, x_a + 60), 2.0):
@@ -206,7 +271,7 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, c
                 blocked += 1
                 continue
             # tallest first; among equals, nearest the two top points
-            cands.append((hA + hB - 0.2 * length - 0.05 * (abs(x_a - apex_a) + abs(x_b - apex_b)), x_a, x_b))
+            cands.append((hA + hB - 0.2 * length - off_mid(x_a, x_b), x_a, x_b))
     if not cands:
         raise SystemExit(f"no room for a fin between {A['tid']} and {B['tid']}: {too_low} positions under 10 mm tall, "
                          f"{blocked} blocked by posts or lettering")
@@ -241,20 +306,32 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, c
     for _, x_a, x_b in cands[:10]:
         c = cap_for(x_a, x_b)
         *_, hA, hB, M, ia, length = fin_solid(x_a, x_b, cap=c)
-        scored.append((hA + hB - 0.05 * (abs(x_a - apex_a) + abs(x_b - apex_b)), x_a, x_b, c))
+        scored.append((hA + hB - off_mid(x_a, x_b), x_a, x_b, c))
     scored.sort(reverse=True)
     _, x_a, x_b, c = scored[0]
     fin, d, u_a, u_b, hA, hB, M, ia, length = fin_solid(x_a, x_b, cap=c)
     tabs = []
     g = (SU.GAP + 1.0) / d[1]
-    # tabs from the top down: the highest sits right under the fin's top edge, so the fin is held at its top
-    tab_z = lambda h: np.arange(h - SU.TAB / 2 - 0.75, 3.0 - 1e-6, -SU.TAB_EVERY)
-    for z in tab_z(hA):
-        tabs.append(Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_a(z) - ia, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
-    for z in tab_z(hB):
-        tabs.append(Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_b(z) - g, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
+    # tabs from the top down: the highest sits right under the fin's top edge, so the fin is held at its top.
+    # The fin is trimmed to the shells, posts and lettering first, and every tab must reach what is left of it:
+    # one placed by the fin's planned height once stuck out of its tile into thin air (00-15 + 16-06).
+    fin_t = fin - cut_fin
+    cut_tab = Manifold.batch_boolean([P["keep_tab"] for P in tiles] + [P["text_clear"] for P in tiles], OpType.Add)
+
+    def side_tabs(h, make):
+        out, z = [], h - SU.TAB / 2 - 0.75
+        while z >= 3.0 - 1e-6:
+            t = make(z)
+            if not ((t - cut_tab) ^ fin_t).is_empty():
+                out.append(t); z -= SU.TAB_EVERY
+            else:
+                z -= 0.5                               # slide down until it meets the fin
+        return out
+    tabs += side_tabs(hA, lambda z: Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_a(z) - ia, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
+    tabs += side_tabs(hB, lambda z: Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_b(z) - g, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
     fin_info = dict(height_mm=[round(hA), round(hB)], length_mm=round(length),
-                    from_tops_mm=[round(float(x_a - apex_a)), round(float(x_b - apex_b))])
+                    from_tops_mm=[round(float(x_a - apex_a)), round(float(x_b - apex_b))],
+                    from_peaks_midpoint_mm=[round(float(x_a - x_mid)), round(float(x_b - x_mid))])
     pads = []
     for v_, n_, d_, ys in ((va, na, da, ya), (vb, nb, db, yb)):       # pads behind each tile's bottom corners
         on, xs_ = SU._base_face(v_, n_, d_)

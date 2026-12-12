@@ -232,8 +232,8 @@ GLYPHS = {
 ARROW = [[(0.0, 5.0), (0.0, 10.5)], [(-2.0, 8.5), (0.0, 10.5), (2.0, 8.5)]]    # the north arrow, as strokes
 
 
-def stroke_segments(code, pitch=6.0, arrow=True):
-    """The code (and the north arrow above it) as straight segments, centred on the origin, 7 mm tall."""
+def stroke_segments(code, pitch=6.0, arrow=True, at=(0.0, 0.0)):
+    """The code (and the north arrow above it) as straight segments, centred on `at` (default the origin), 7 mm tall."""
     segs = []
     x0 = -(len(code) * pitch - (pitch - 4.0)) / 2
     for k, ch in enumerate(code):
@@ -243,10 +243,12 @@ def stroke_segments(code, pitch=6.0, arrow=True):
     if arrow:
         for line in ARROW:
             segs += list(zip(line[:-1], line[1:]))
+    if at[0] or at[1]:
+        segs = [((a[0] + at[0], a[1] + at[1]), (b[0] + at[0], b[1] + at[1])) for a, b in segs]
     return segs
 
 
-def _text_clearance(tid, corners, ctrl, d, cfg, widen=0.0):
+def _text_clearance(tid, corners, ctrl, d, cfg, widen=0.0, at=(0.0, 0.0)):
     """The tile number and north arrow, widened, as a prism from DEBOSS under the back to 10 mm out into the
     hollow (globe frame): the room the fins keep clear of the lettering. The back is sampled under the lettering,
     as it curves, so the floor is below it everywhere."""
@@ -257,12 +259,13 @@ def _text_clearance(tid, corners, ctrl, d, cfg, widen=0.0):
     N = G._unit(north)
     X = np.cross(u, N)                                       # right, seen from inside looking out
     dots = lambda p: CrossSection.circle(VWIDTH / 2, 16).translate(list(p))
-    cs = CrossSection.batch_boolean([CrossSection.batch_hull([dots(a), dots(b)]) for a, b in stroke_segments(tid)], OpType.Add)
+    cs = CrossSection.batch_boolean([CrossSection.batch_hull([dots(a), dots(b)]) for a, b in stroke_segments(tid, at=at)],
+                                    OpType.Add)
     if widen:
         cs = cs.offset(widen, CrossSection.JoinType.Round) if hasattr(CrossSection, "JoinType") else cs.offset(widen)
     # the back's height along u under the lettering (and a margin round it)
     g = np.linspace(-20.0, 20.0, 21)
-    gx, gy = np.meshgrid(g, g)
+    gx, gy = np.meshgrid(g + at[0], g + at[1])
     P = np.outer(gx.ravel(), X) + np.outer(gy.ravel(), N) + u * cfg.a
     U = P / np.linalg.norm(P, axis=1)[:, None]
     r = bernstein(bary(U, corners), d) @ ctrl
@@ -272,7 +275,7 @@ def _text_clearance(tid, corners, ctrl, d, cfg, widen=0.0):
     return Manifold.extrude(cs, 10.0).transform(M)
 
 
-def _vcarve(tid, corners, ctrl, d, cfg, extra=0.6):
+def _vcarve(tid, corners, ctrl, d, cfg, extra=0.6, at=(0.0, 0.0)):
     """The V-carved tile number and north arrow, as the solid to cut from the shell (globe frame).
 
     Each segment is the hull of its centre line VDEPTH below the back and the stroke's outline at the surface, carried
@@ -285,7 +288,7 @@ def _vcarve(tid, corners, ctrl, d, cfg, extra=0.6):
     N = G._unit(north)
     X = np.cross(u, N)                                       # right, seen from inside looking out
     g = np.linspace(-20.0, 20.0, 17)
-    gx, gy = np.meshgrid(g, g)
+    gx, gy = np.meshgrid(g + at[0], g + at[1])
     Pq = np.outer(gx.ravel(), X) + np.outer(gy.ravel(), N) + u * cfg.a
     U = Pq / np.linalg.norm(Pq, axis=1)[:, None]
     r = np.asarray(bernstein(bary(U, corners), d) @ ctrl).ravel()
@@ -298,7 +301,7 @@ def _vcarve(tid, corners, ctrl, d, cfg, extra=0.6):
     r_out = half * (VDEPTH + extra) / VDEPTH                 # the cone carried on outward by `extra`
     ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
     hulls = []
-    for p, q in stroke_segments(tid):
+    for p, q in stroke_segments(tid, at=at):
         pts = []
         for x, y in (p, q):
             s0 = surf(x, y)
@@ -371,10 +374,17 @@ def trim_supports(parts, tiles):
     cut_tab = Manifold.batch_boolean([P["keep_tab"] for P in tiles] + [P["text_clear"] for P in tiles], OpType.Add)
     fins = [f - cut_fin for f in parts["fins"]]
     tabs = [t - cut_tab for t in parts["tabs"]]
+    # Guard: a tab (the small nub from a tile to its fin) must reach the fin as trimmed. One that misses it sticks
+    # out of its tile into thin air and prints as a floating rectangle (00-15 + 16-06, 2026-12-12). Never write one.
+    all_fins = Manifold.batch_boolean([f for f in fins if not f.is_empty()], OpType.Add)
+    loose = [round(t.bounding_box()[5] - TAB_HALF_Z, 1) for t in tabs if not t.is_empty() and (t ^ all_fins).is_empty()]
+    if loose:
+        raise SystemExit(f"tabs not touching a fin at heights {loose} mm: they would print as floating rectangles")
     pads = [_no_slivers(p - cut_tab) for p in parts.get("pads", []) + parts.get("corner_pads", [])]
     return Manifold.batch_boolean([x for x in fins + tabs + pads if not x.is_empty()], OpType.Add)
 
 
+TAB_HALF_Z = 0.75     # half a tab's height (standing.TAB / 2), for reporting where a loose tab is
 PAD_MIN_W = 4.0      # pad parts narrower than this are dropped: a trimmed disc left a tapering tail that curled up
 
 
