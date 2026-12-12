@@ -18,7 +18,7 @@ import math
 import zipfile
 
 import numpy as np
-from manifold3d import CrossSection, Manifold, Mesh, OpType
+from manifold3d import CrossSection, JoinType, Manifold, Mesh, OpType
 from scipy.optimize import linprog
 
 from . import geometry as G
@@ -371,8 +371,25 @@ def trim_supports(parts, tiles):
     cut_tab = Manifold.batch_boolean([P["keep_tab"] for P in tiles] + [P["text_clear"] for P in tiles], OpType.Add)
     fins = [f - cut_fin for f in parts["fins"]]
     tabs = [t - cut_tab for t in parts["tabs"]]
-    pads = [p - cut_tab for p in parts.get("pads", []) + parts.get("corner_pads", [])]
+    pads = [_no_slivers(p - cut_tab) for p in parts.get("pads", []) + parts.get("corner_pads", [])]
     return Manifold.batch_boolean([x for x in fins + tabs + pads if not x.is_empty()], OpType.Add)
+
+
+PAD_MIN_W = 4.0      # pad parts narrower than this are dropped: a trimmed disc left a tapering tail that curled up
+
+
+def _no_slivers(pad: Manifold) -> Manifold:
+    """A flat pad on the plate, less any part narrower than PAD_MIN_W (a 2D opening, which can only remove)."""
+    if pad.is_empty():
+        return pad
+    bb = pad.bounding_box()
+    r = PAD_MIN_W / 2
+    cs = pad.slice((bb[2] + bb[5]) / 2)
+    opened = cs.offset(-r, JoinType.Round, circular_segments=48).offset(r, JoinType.Round, circular_segments=48)
+    if opened.is_empty():
+        return Manifold()
+    keep = Manifold.extrude(opened, bb[5] - bb[2] + 2.0).translate([0, 0, bb[2] - 1.0])
+    return pad ^ keep
 
 
 def paint(out, tiles, terrain_dirs):

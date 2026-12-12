@@ -227,7 +227,8 @@ SIX_WAY = 36            # the six-way hub written out (all 30 are the same shape
 
 
 def write_hubs(cfg: G.Config, out_dir: str, say=print):
-    """One of each hub shape (six-way, five-way, north and south polar): body, cap, lid. Then the pin plugs:
+    """One of each hub shape (six-way, five-way, north and south polar): body, cap, lid (one hub_lid for the six- and
+    five-way hubs, which share it). Then the pin plugs:
     one STL per length, and a plate of a hub's worth twice over."""
     hubs = G.frame_hubs(cfg)
     polar = [h for h in range(len(hubs)) if is_polar(h, cfg)]
@@ -240,7 +241,9 @@ def write_hubs(cfg: G.Config, out_dir: str, say=print):
     for h, stem in names.items():
         body, cap = hub_parts(h, cfg)
         pb, pc = print_pose(body, cap)
-        for name, m in ((stem + "_body", pb), (stem + "_cap", pc), (stem + "_lid", lid_part(h, cfg).translate([0, 0, -TOP_Z]))):
+        # the six-way and five-way lids are the same plain disc: one file, hub_lid. The polar lids have the axle bore.
+        lid_name = stem + "_lid" if h in polar else "hub_lid"
+        for name, m in ((stem + "_body", pb), (stem + "_cap", pc), (lid_name, lid_part(h, cfg).translate([0, 0, -TOP_Z]))):
             v, f = to_arrays(m)
             G.write_stl(os.path.join(out_dir, name + ".stl"), v, f, f"globe {name}")
         pl = sorted(plug_lengths(h, cfg))
