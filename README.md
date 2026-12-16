@@ -79,7 +79,7 @@ Memory: a pair at full detail is about 12 million triangles and needs about 5 GB
     python -m geoshell hubs                       # build/hubs: hub bodies, caps, lids, and each hub's set of pin plugs
     python -m geoshell joints --tile 00-12        # build/joints: the plates and stalks or spacers under a tile
     python -m geoshell joints --all               # every joint on the globe
-    python -m geoshell pinguide                   # build/jigs: guides for gluing the tile pins (18: six tiles)
+    python -m geoshell pinguide                   # build/jigs: guides for gluing pins into older round pockets
 
 Tile ids run from `00-00` to `19-15` (icosahedron face, then tile). Polar tiles (one corner on a pole) are
 not supported yet. A pair takes a few minutes to build; the same inputs always give the same files.
@@ -139,9 +139,12 @@ Notes:
 * **Adjusting a joint:** every plate sits on an M5 flat washer (sold as 1 mm, about 0.9 mm measured); the stalks
   and spacers are made that much shorter. Take the washer out to lower a joint, add 0.1, 0.2 or 0.5 mm stainless
   shims to raise it, until the seams round it close.
-* **Gluing the pins:** a printed guide holds each pin on a magnet at the right depth (4 mm out) and lean.
-  Put epoxy in the three pockets of a tile, press a guide (pin in it) onto each post with its arrow toward the
-  tile's centre, and leave it to cure. With 18 guides, one mix of epoxy does six tiles.
+* **Fitting the pins:** each pin pocket is a press fit, no glue: a hexagon 7.9 mm across the flats with a corner up
+  (it prints standing without a bridge), running along the pin's own lean, with a flat roof square to the pin.
+  Press each 8 mm pin in with a clamp or vice until it sits on the roof. The pocket is as deep as the measured pin
+  length (7.85 mm) less 4 mm, so every pin stands out exactly 4 mm. Sizes came from test pieces cut from a real
+  tile at its print angle (`standing.POCKET_HEX`, `PIN_LENGTH`). Glued pins drifted out of line too easily;
+  `pinguide` still makes the old gluing guides, for tiles with the earlier round 8.4 mm pockets.
 * Hole sizes for screws that cut their own thread in PETG and for sliding pins were set with printed test pieces:
   M5 4.6 mm in the hubs, 4.7 mm in the stalks (an M5 x 20's full 13 mm of thread was very hard to drive at 4.6),
   M3 2.7 mm, pins 4.4 mm.

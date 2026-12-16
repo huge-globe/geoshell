@@ -16,6 +16,12 @@ from . import geometry as G
 FILL = 0.35          # fill the wall's relief up to this far above the plate (the relief is 0.3)
 OVERHANG_FROM = 40.0 # terrain facing down more steeply than this (degrees from vertical) counts against a wall
 FOOT_MIN = 0.6       # any wall with at least this share of the biggest footprint may be chosen
+POCKET_HEX = 7.9     # pin pockets: hexagon, a corner up, this far across the flats. A press fit for the 8 mm pins, no
+                     # glue (2026-12-17 coupons cut from 00-14's top post at its print angle: hex 8.0 held against a
+                     # magnet's pull, 8.1 let go; teardrops 8.2 and 8.3 let the pin fall out). None for the old teardrop.
+PIN_LENGTH = 7.85    # the "8 x 8 mm" steel pins as measured (calipers flicker 7.8 / 7.9, 2026-12-17)
+POCKET_DEPTH = PIN_LENGTH - G.Config().pin_out    # pin pockets: roof square to the pin, this far in along it, so a pin
+                     # pressed home sits flat on the roof and stands out by exactly pin_out (4.0 mm): 3.85 mm
 ROOF_LIFT = 0.4      # pin pockets: the flat roof sits this far above the circle's top, room for a sagging bridge
 # fins and pads (shared with pair.py)
 GAP = 0.3            # fins stand this far off the back, except at the tabs
@@ -165,6 +171,49 @@ def teardrop_pockets(m: Manifold, R: np.ndarray) -> Manifold:
     return m - Manifold.batch_boolean(cuts, OpType.Add)
 
 
+def hex_pockets(m: Manifold, R: np.ndarray) -> Manifold:
+    """Re-cut each pin pocket of a standing tile as a press fit: a hexagon POCKET_HEX across the flats, one corner
+    up (its top faces lean 60 degrees, so it prints with no bridge), running along the pin, with a flat roof square
+    to the pin POCKET_DEPTH in from the base. The six flats grip and centre the pin; the corners take the plastic it
+    pushes aside. The old round pocket is filled first, so its slanted roof and its mouth leave no trace."""
+    up = np.array([0.0, 0.0, 1.0])
+    nb = R @ np.array([0.0, 0.0, -1.0])                         # the base's outward normal
+    v, _ = arrays(m)
+    base_d = float((v @ nb).max())
+    Rb = rotation_to(nb, up)
+    level = m.transform(np.column_stack([Rb, np.zeros(3)]))
+
+    def centres(depth):
+        out = []
+        for poly in level.slice(base_d - depth).to_polygons():
+            poly = np.asarray(poly); span = np.ptp(poly, axis=0)
+            if 6 < span[0] < 12 and 6 < span[1] < 12:
+                out.append(Rb.T @ np.append(poly.mean(0), base_d - depth))
+        return out
+    near, deep = centres(0.6), centres(3.6)
+    inside = Manifold.cube([4000.0, 4000.0, 4000.0], True).trim_by_plane((-nb).tolist(), -base_d)    # the tile's side of its base
+    fills, cuts = [], []
+    R_hex = POCKET_HEX / np.sqrt(3)
+    hexagon = CrossSection([[(R_hex * np.cos(np.radians(90 + 60 * k)), R_hex * np.sin(np.radians(90 + 60 * k))) for k in range(6)]])
+    for c0 in near:
+        if not deep:
+            continue
+        c1 = min(deep, key=lambda d: np.linalg.norm(d - c0))
+        if np.linalg.norm(c1 - c0) > 6:
+            continue
+        ax = c1 - c0; ax /= np.linalg.norm(ax)                   # into the tile, along the pin
+        mouth = c0 + ax * ((base_d - c0 @ nb) / (ax @ nb))        # where the pin's axis crosses the base
+        upp = up - (up @ ax) * ax; upp /= np.linalg.norm(upp)
+        side = np.cross(upp, ax)
+        F = np.column_stack([side, upp, ax, mouth])
+        fills.append(Manifold.cylinder(POCKET_DEPTH + 5.0, 5.2, 5.2, 64).translate([0, 0, -2.0]).transform(F))
+        cuts.append(Manifold.extrude(hexagon, POCKET_DEPTH + 2.0).translate([0, 0, -2.0]).transform(F))
+    if not cuts:
+        return m
+    m = m + (Manifold.batch_boolean(fills, OpType.Add) ^ inside)
+    return m - Manifold.batch_boolean(cuts, OpType.Add)
+
+
 def overhang_score(m: Manifold, R: np.ndarray) -> float:
     """Steep terrain undersides once stood up by R: area x degrees past OVERHANG_FROM (mm2 deg).
 
@@ -204,7 +253,7 @@ def standing(tile: Manifold, globe_from_print: np.ndarray, cfg: G.Config, tid: s
     biggest = max(c[0] for c in cands)
     area, k, m, R, score = min((c for c in cands if c[0] >= FOOT_MIN * biggest), key=lambda c: c[4])
     m = m + Manifold.extrude(m.slice(FILL), FILL + 0.01).translate([0, 0, -0.005])   # fill the relief flush
-    m = teardrop_pockets(m, R)
+    m = hex_pockets(m, R) if POCKET_HEX else teardrop_pockets(m, R)
     return m, R, dict(wall=k, footprint_mm2=round(area, 1))
 
 
