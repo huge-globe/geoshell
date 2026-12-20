@@ -40,6 +40,7 @@ OFFSETS = [s * k / 1000 for k in range(100, 251, 25) for s in (1, -1)]
 LIGHT_SPACING = 1.0  # mesh spacing of the light copies the pair is placed with, mm (places them within 0.02 mm of 0.3)
 TRIAL_CENTRE_W = 0.2 # search: mm of fin height traded for each mm the fin stands off the middle
 PLATE_MAX = 250.0    # longest side of a pair on the plate, mm (over it, the pair is turned 45 degrees)
+PLACED_WITHIN = 1.5  # a full tile's bounding box must match its light copy's this closely, mm
 GLOBAL_60S = "ETOPO_2022_v1_60s_N90W180_surface.tif"
 GRID_30S = "etopo2022_30s_global"
 
@@ -83,6 +84,11 @@ def floating(v, f, plate=0.15):
 def _compose(X2, X1):
     """3 x 4 affine X2 after X1."""
     return np.column_stack([X2[:, :3] @ X1[:, :3], X2[:, :3] @ X1[:, 3] + X2[:, 3]])
+
+
+def _inverse(X):
+    """The inverse of a rigid 3 x 4 affine."""
+    return np.column_stack([X[:, :3].T, -X[:, :3].T @ X[:, 3]])
 
 
 def move(P, X):
@@ -425,11 +431,20 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=None, 
     Ks, tiles = [], []
     for P, Q in zip(full, at.tiles):                    # the full tiles, where their light copies stand
         text = SH._vcarve(P["tid"], P["corners"], P["ctrl"], SH.DEGREE, ctx.cfg, at=Q.get("text_at", (0.0, 0.0))).transform(P["A"])
-        K = P["plain"].transform(Q["X"])
+        # By way of the globe's frame: each copy's own print frame is turned to fit the bed best, and where two turns
+        # nearly tie, the light copy can come out turned from the full one (12-02: 90 degrees).
+        X = _compose(_compose(Q["X"], Q["A"]), _inverse(P["A"]))
+        K = P["plain"].transform(X)
+        off = np.abs(np.subtract(K.bounding_box(), Q["plain"].transform(Q["X"]).bounding_box())).max()
+        if off > PLACED_WITHIN:
+            raise SystemExit(f"{P['tid']}: the full tile stands {off:.1f} mm away from the copy it was placed with")
         centre = np.asarray(K.bounding_box()).reshape(2, 3).mean(0)
-        Ks.append(K - (text - P["all_posts"]).transform(Q["X"]))        # not measured carved: that would cut it twice
+        Ks.append(K - (text - P["all_posts"]).transform(X))        # not measured carved: that would cut it twice
         tiles.append(dict(tid=P["tid"], ids=P["ids"], S_id=P["S_id"], centre=centre, R=Q["R"]))
     del full, P, K
+    crossed = (Ks[0] ^ Ks[1]).volume()
+    if crossed > 0.01:
+        raise SystemExit(f"{tids[0]} and {tids[1]} run through each other ({crossed:.1f} mm3)")
     out = Ks[0] + Ks[1] + sup
     del Ks
     out = _clean(out, again=True)
@@ -444,6 +459,8 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=None, 
     sh = np.array([-(bb[0] + bb[3]) / 2, -(bb[1] + bb[4]) / 2, -bb[2]])
     out = out.translate(sh.tolist())
     tdirs = [(turn @ P["centre"] + sh, turn @ P["R"] @ up) for P in tiles]
+    if len(out.decompose()) != 1:
+        raise SystemExit(f"{tids[0]} and {tids[1]} came out in {len(out.decompose())} pieces: the fin must hold both tiles")
     name = f"shellpair_{tids[0]}_{tids[1]}_offset{round(at.offset * 100, 1):g}_1fins" + name_suffix
     bb = out.bounding_box()
     info = dict(base_gap_at_plate_mm=round(at.base_gap, 1), fin=at.fin,
