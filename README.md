@@ -50,7 +50,8 @@ and the printed hardware that holds them (frame hubs, joint plates, strut clamps
   where the curvature leans them back.
 * **Pairs.** Two tiles stand back to back on one plate, offset so their tops pass each other, braced by one
   fin that snaps off. The generator tries 14 offsets, sliding the tiles both ways, and keeps the one whose fin
-  braces them highest (which way is better depends on how lopsided the two tiles stand). Everything that touches the print (fins, tabs, pads, seams) is on the hidden backs.
+  braces them highest (which way is better depends on how lopsided the two tiles stand). Everything that touches
+  the print (fins, tabs, pads, seams) is on the hidden backs.
 * **Mounting.** Each tile has three 8 x 8 mm steel pins pressed into pockets on its back. The pins land on
   magnets in printed plates at the frame's joints, so a tile pulls straight off and pushes straight back on.
   The pin pockets and the posts around them are shaped to print without supports (45 degree roofs and sides).
@@ -159,9 +160,11 @@ What has been printed and works: tile pairs on land at 0.08 mm and on the ocean 
 of neighbouring tiles match in curvature and terrain), the volcano-shaped pin posts, the V-carved labels, the
 hub, the screw and pin fits, and the strut clamp, stalk and plates (the first tiles are up on the frame).
 
+The hub passed its load test: hung from one strut for 8 days, the last 4 at about 32 kg (320 N, about 1.5 times the
+most any strut carries in the finished globe), with no creep, cracks or wear.
+
 Not yet proven:
 
-* The hub's load test (a strut carries up to about 300 N).
 * The automatic offset for pairs: every pair printed so far used `--offset 0.2`.
 * Polar tiles, the polar hubs' fixings to the axle, and the stand: not in this release.
 * The strut specification (lengths and hole positions) is not in this release yet.
