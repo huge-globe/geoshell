@@ -2,6 +2,7 @@
 
 A pair: both tiles stand on their chosen walls with their backs facing, the second slid along the plate by
 `offset` x the base length so the tops pass each other, then brought in until the shells are `clear` apart.
+The offset is found by trying both directions (best_place), unless one is given.
 One fin between the two backs braces them: as tall as the shells allow, held by tabs that snap off. Pads on
 the plate under each bottom corner. A single tile gets fins on its own back instead.
 
@@ -11,10 +12,10 @@ and check the preview: the slicer ignores painting in files it didn't write).
 from __future__ import annotations
 
 import dataclasses
-import json
 import math
 import os
 import time
+from types import SimpleNamespace
 
 import numpy as np
 from manifold3d import CrossSection, Manifold, OpType
@@ -25,13 +26,20 @@ from . import joints as J
 from . import shell as SH
 from . import standing as SU
 
-MOVE_KEYS = ("K", "keep0", "keep_gap", "keep_tab", "text_clear")
+MOVE_KEYS = ("keep0", "keep_gap", "keep_tab", "text_clear")
 FIN_DEPTH = 25.0     # a fin end runs at most about this deep into a tile's hollow
 FIN_CENTRE_W = 5.0   # fin placement: mm of fin height traded for each mm nearer the point midway between the two
                      # tiles' peaks. The fin belongs there; it moves off only if a pin post is in the way (the label
                      # moves instead: relabel). It once stood 42 mm off 16-06's peak, near its edge, holding little.
 LABEL_EDGE = 16.0    # a moved label stays this far inside the tile's edges (clear of the posts at the corners)
 MIN_SPAN = 2.0       # a fin stops 1 mm below where less than this separates the two backs
+# The offset search: every step from 10% to 25% of the base length, both ways. Too little and the tops hold the tiles
+# apart; too much and the backs cross lower down. Each pair has a best offset on either side of 0, and which side wins
+# depends on how lopsided the tiles stand; pin posts make the fin height jump, so it is tried, not worked out.
+OFFSETS = [s * k / 1000 for k in range(100, 251, 25) for s in (1, -1)]
+LIGHT_SPACING = 1.0  # mesh spacing of the light copies the pair is placed with, mm (places them within 0.02 mm of 0.3)
+TRIAL_CENTRE_W = 0.2 # search: mm of fin height traded for each mm the fin stands off the middle
+PLATE_MAX = 250.0    # longest side of a pair on the plate, mm (over it, the pair is turned 45 degrees)
 GLOBAL_60S = "ETOPO_2022_v1_60s_N90W180_surface.tif"
 GRID_30S = "etopo2022_30s_global"
 
@@ -51,9 +59,9 @@ class Context:
             self.elev = G.Elevation.lazy(os.path.join(data_dir, GRID_30S))
             self.back = SH.Back(cfg, self.elev)
 
-    def shell(self, tid, spacing):
+    def shell(self, tid, spacing, ctrl=None, wall=None):
         cfg = dataclasses.replace(self.cfg, spacing_mm=spacing)
-        return SH.standing_shell(SH.tile_parts(tid, cfg, self.elev, self.elev, self.plan, self.back))
+        return SH.standing_shell(SH.tile_parts(tid, cfg, self.elev, self.elev, self.plan, self.back, ctrl), wall)
 
 
 def floating(v, f, plate=0.15):
@@ -141,7 +149,8 @@ def _write(out, tiles, tdirs, name, out_dir, stl, say):
 
 def relabel(P, band_x, pad, cfg):
     """If the tile's carved label lies in the fin's band (x within band_x +- pad, in the tile's current frame), move
-    it to the nearest spot on the back that is clear of the band, the posts and the edges. Returns the offset."""
+    it to the nearest spot on the back that is clear of the band, the posts and the edges. Returns the offset. (The
+    carving itself is cut at the end, at P["text_at"].)"""
     bb = P["text_clear"].bounding_box()
     if bb[3] < band_x - pad or bb[0] > band_x + pad:
         return None
@@ -168,114 +177,128 @@ def relabel(P, band_x, pad, cfg):
     box = [(x, y) for x in (min(xs), max(xs)) for y in (min(ys), max(ys))]
     clip = SH.region(corners, ctrl, d, -SU.GAP - 0.5, cfg).transform(Xc)
     posts = Manifold.batch_boolean(P["posts_gap"], OpType.Add)
+    # Where the lettering falls along x, by arithmetic: rules out most spots before any solid is built for them.
+    ex = Xc[0, :3]
+    ink = np.array([p for s_ in segs for p in s_]) @ [ex @ X, ex @ N]
+    fat = (SH.VWIDTH / 2 + 0.6) * np.hypot(ex @ X, ex @ N)
+    ink_lo, ink_hi = np.array([ink.min() - fat, ink.max() + fat]) + (ex @ u) * cfg.a + Xc[0, 3]
+    sure = 1.0 + 20.0 * abs(ex @ u)                  # only where the solid can't disagree
     for r in np.arange(6.0, 90.0, 3.0):
         for ang in np.linspace(0, 2 * np.pi, 24, endpoint=False):
             off = (r * np.cos(ang), r * np.sin(ang))
             if min(inside(np.array([x + off[0], y + off[1]])) for x, y in box) < LABEL_EDGE:
                 continue
+            along = off[0] * (ex @ X) + off[1] * (ex @ N)
+            if ink_hi + along > band_x - pad + sure and ink_lo + along < band_x + pad - sure:
+                continue
             tc = SH._text_clearance(tid, corners, ctrl, d, cfg, widen=0.6, at=off).transform(Xc) ^ clip
             tb = tc.bounding_box()
             if not (tb[3] < band_x - pad or tb[0] > band_x + pad) or not (tc ^ posts).is_empty():
                 continue
-            new = SH._vcarve(tid, corners, ctrl, d, cfg, at=off).transform(Xc)
-            posts = Manifold.batch_boolean([q.transform(P["X"]) for q in P["posts"]], OpType.Add)
-            P["K"] = ((P["m"] ^ P["keep0"]) - new) + (P["m"] ^ posts)     # the shell again, as standing_shell cuts it
             P["text_clear"], P["text_at"] = tc, off
             return off
     return "nowhere"
 
 
-def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, clear=2.0, stl=False, say=print,
-               name_suffix=""):
-    """Two shells back to back, one fin between them. Returns (path, info)."""
-    A, B = (ctx.shell(t, spacing) for t in tids)
-    say(f"{tids[0]} and {tids[1]} cut")
-    tiles = [A, B]
-    # turn each so its back faces the other: A's back toward +y, B's toward -y
-    _, na, da, va, Rza = SU._aligned(A["m"], A["R"], flip=False)
-    _, nb, db, vb, Rzb = SU._aligned(B["m"], B["R"], flip=True)
-    Xa, Xb = np.column_stack([Rza, np.zeros(3)]), np.column_stack([Rzb, np.zeros(3)])
-    move(A, Xa); move(B, Xb)
-    L = float(np.ptp(va[va[:, 2] < 0.5, 0]))
-    dx = va[va[:, 2].argmax(), 0] - vb[vb[:, 2].argmax(), 0] + offset * L     # tops over each other, then slid
-    # the fin stands midway between the two peaks: move any label that is in its way
-    x_mid = (va[va[:, 2].argmax(), 0] + vb[vb[:, 2].argmax(), 0] + dx) / 2
-    band = SU.FIN_T / 2 + 4.0
-    for P, bx in ((A, x_mid), (B, x_mid - dx)):
-        off = relabel(P, bx, band, ctx.cfg)
-        if off is not None:
-            say(f"{P['tid']}: label moved {'off the back: no room' if off == 'nowhere' else f'by ({off[0]:.0f}, {off[1]:.0f}) mm'}, out of the fin's way")
+class NoRoom(SystemExit):
+    """No place for a fin between the two tiles."""
 
-    def points(K):                                     # vertices, plus centres of the big flat triangles (backs)
-        me = K.to_mesh(); v = np.asarray(me.vert_properties)[:, :3]; f = np.asarray(me.tri_verts)
-        e = np.linalg.norm(v[f[:, 1]] - v[f[:, 0]], axis=1)
-        return np.vstack([v, v[f[e > 1.0]].mean(1)])
-    cfg = ctx.cfg
-    cache = os.path.join(out_dir, f".placement_{A['tid']}_{B['tid']}_{offset}_{clear}_{spacing}"
-                                  f"_{cfg.diameter_mm}_{cfg.exaggeration}.json")       # the slow step, saved for reruns
-    if os.path.exists(cache):
-        shift = json.load(open(cache))["shift"]
-    else:
-        pa = points(A["K"]); pb = points(B["K"]) + [dx, 0.0, 0.0]
-        shift = closest_shift(pa, pb, clear)
-        json.dump(dict(shift=shift, dx=float(dx)), open(cache, "w"))
-    say(f"second tile placed {shift:.2f} mm along")
-    move(B, np.column_stack([np.eye(3), [dx, shift, 0.0]]))
-    db += nb @ np.array([dx, shift, 0.0]); vb = vb + [dx, shift, 0.0]
+
+def _top_edge(on):
+    """height(x): the highest of the points `on` within 1 mm of x along the plate (0 if there are none), for a whole
+    array of x at once: a table of the maxima over runs of 1, 2, 4, ... points."""
+    order = np.argsort(on[:, 0], kind="stable")
+    xs, runs = on[order, 0], [on[order, 2]]
+    while 2 ** len(runs) <= len(xs):
+        h = 2 ** (len(runs) - 1)
+        runs.append(np.maximum(runs[-1][:-h], runs[-1][h:]))
+
+    def height(x):
+        x = np.asarray(x, float)
+        i, j = np.searchsorted(xs, x - 1.0, "right"), np.searchsorted(xs, x + 1.0, "left")
+        out = np.zeros(x.shape)
+        for k, run in enumerate(runs):
+            sel = (j - i >= 2 ** k) & (j - i < 2 ** (k + 1))
+            out[sel] = np.maximum(run[i[sel]], run[j[sel] - 2 ** k])
+        return out
+    return height
+
+
+def _in_hollow(P, solids):
+    """What of these stands in the hollow behind the shell, as ranges along x."""
+    out = []
+    for q in solids:
+        stick = (q ^ P["m"]) - P["keep0"]
+        if not stick.is_empty():
+            bb = stick.bounding_box(); out.append((bb[0], bb[3]))
+    return out
+
+
+def _face(P, flip):
+    """Turn a light tile so its back faces +y (-y if flip), and work out once what every offset needs from it."""
+    _, n, d, v, Rz = SU._aligned(P["m"], P["R"], flip)
+    move(P, np.column_stack([Rz, np.zeros(3)]))
+    on, xs = SU._base_face(v, n, d)
+    pv, pf = SU.arrays(P["plain"].transform(P["X"]))
+    e = np.linalg.norm(pv[pf[:, 1]] - pv[pf[:, 0]], axis=1)
+    P.update(n=n, d=d, v=v, xs=xs, on=on, apex=float(v[v[:, 2].argmax(), 0]),
+             points=np.vstack([pv, pv[pf[e > 1.0]].mean(1)]),       # plus the centres of the big flat triangles (backs)
+             posts_at=_in_hollow(P, P["posts_gap"]))
+    return P
+
+
+def place(A, B, offset, clear, cfg):
+    """Place light tile B behind A, slid by `offset` x A's base length, and the fin between them."""
+    A, B = dict(A), dict(B)                             # the callers' tiles stay where they are
+    na, da, va, nb, db, vb = A["n"], A["d"], A["v"], B["n"], B["d"], B["v"]
+    L = float(np.ptp(va[va[:, 2] < 0.5, 0]))
+    dx = A["apex"] - B["apex"] + offset * L             # tops over each other, then slid
+    x_mid = (A["apex"] + B["apex"] + dx) / 2            # midway between the two peaks: where the fin belongs
+    moved = {}                                          # any label in its way moves instead
+    for P, bx in ((A, x_mid), (B, x_mid - dx)):
+        off = relabel(P, bx, SU.FIN_T / 2 + 4.0, cfg)
+        if off is not None:
+            moved[P["tid"]] = off
+    shift = closest_shift(A["points"], B["points"] + [dx, 0.0, 0.0], clear)
+    blk_a = A["posts_at"] + _in_hollow(A, [A["text_clear"]])
+    blk_b = [(p + dx, q + dx) for p, q in B["posts_at"] + _in_hollow(B, [B["text_clear"]])]
+    by = np.array([dx, shift, 0.0])
+    move(B, np.column_stack([np.eye(3), by]))
+    db = db + nb @ by; vb = vb + by
+    tiles = [A, B]
     ya = lambda z: (da - na[2] * z) / na[1]
     yb = lambda z: (db - nb[2] * z) / nb[1]
-    ona, xa = SU._base_face(va, na, da); onb, xb = SU._base_face(vb, nb, db)
-    top = lambda on, xs, x: float(on[np.abs(xs - x) < 1.0][:, 2].max()) if np.any(np.abs(xs - x) < 1.0) else 0.0
+    xa, xb = A["xs"], B["xs"] + dx
+    top_a, top_b = _top_edge(A["on"]), _top_edge(B["on"] + by)
+    apex_a, apex_b = A["apex"], B["apex"] + dx
 
     # The fin: a straight vertical plate, free to run diagonally from a point on A's back to a point on B's,
     # so each end meets its tile where it is tall and misses the posts and lettering. Its ends are flat-topped
     # FIN_TOP below each tile's top edge; its top slopes between them.
-    def keep_out(P):                                   # what stands in the hollow behind the shell, along x
-        out = []
-        for q in P["posts_gap"] + [P["text_clear"]]:
-            stick = (q ^ P["m"]) - P["keep0"]
-            if stick.is_empty():
-                continue
-            bb = stick.bounding_box(); out.append((bb[0], bb[3]))
-        return out
-    blk_a, blk_b = keep_out(A), keep_out(B)
     pad_x = SU.FIN_T / 2 + 1.0
+    Ya0 = ya(0.0); Yb0 = yb(0.0)
+    depths = np.arange(0.0, FIN_DEPTH + 0.1, 2.5)
 
     def clear_of(x, dx_per_depth, blk):
-        lo, hi = sorted((x, x + dx_per_depth * FIN_DEPTH))
-        return not any(a - pad_x < hi and lo < b + pad_x for a, b in blk)
-    Ya0 = ya(0.0); Yb0 = yb(0.0)
+        lo, hi = np.minimum(x, x + dx_per_depth * FIN_DEPTH), np.maximum(x, x + dx_per_depth * FIN_DEPTH)
+        return ~np.any([(p - pad_x < hi) & (lo < q + pad_x) for p, q in blk], axis=0) if blk else np.ones(x.shape, bool)
 
-    def fin_geom(x_a, x_b):
-        d = np.array([x_b - x_a, Yb0 - Ya0]); length = float(np.linalg.norm(d)); d = d / length
-        u_a = lambda z: (ya(z) - Ya0) / d[1]
-        u_b = lambda z: (yb(z) - Ya0) / d[1]
-        k = d[0] / d[1]
-
-        def end_h(on, xs, x0_, sgn):                   # FIN_TOP below the top edge all along the fin's run into the tile
-            xs_path = [x0_ + sgn * k * t for t in np.arange(0.0, FIN_DEPTH + 0.1, 2.5)]
-            return min(top(on, xs, x) for x in xs_path) - SU.FIN_TOP
-        return d, length, u_a, u_b, end_h(ona, xa, x_a, -1.0), end_h(onb, xb, x_b, 1.0)
-    apex_a, apex_b = va[va[:, 2].argmax(), 0], vb[vb[:, 2].argmax(), 0]
-    x_mid = (apex_a + apex_b) / 2                       # midway between the two peaks: where the fin belongs
+    def end_h(top, x0, k):                             # FIN_TOP below the top edge all along the fin's run into the tile
+        return top(x0[:, None] + k[:, None] * depths).min(1) - SU.FIN_TOP
     off_mid = lambda x_a, x_b: FIN_CENTRE_W * (abs(x_a - x_mid) + abs(x_b - x_mid))
-    cands, too_low, blocked = [], 0, 0
-    for x_a in np.arange(xa.min() + 4, xa.max() - 4, 2.0):
-        for x_b in np.arange(max(xb.min() + 4, x_a - 60), min(xb.max() - 4, x_a + 60), 2.0):
-            d, length, u_a, u_b, hA, hB = fin_geom(x_a, x_b)
-            if min(hA, hB) < 10:
-                too_low += 1
-                continue
-            k = d[0] / d[1]
-            if not (clear_of(x_a, -k, blk_a) and clear_of(x_b, k, blk_b)):
-                blocked += 1
-                continue
-            # tallest first; among equals, nearest the two top points
-            cands.append((hA + hB - 0.2 * length - off_mid(x_a, x_b), x_a, x_b))
-    if not cands:
-        raise SystemExit(f"no room for a fin between {A['tid']} and {B['tid']}: {too_low} positions under 10 mm tall, "
-                         f"{blocked} blocked by posts or lettering")
-    cands.sort(reverse=True)
+    x_as = np.arange(xa.min() + 4, xa.max() - 4, 2.0)
+    x_bs = [np.arange(max(xb.min() + 4, x - 60), min(xb.max() - 4, x + 60), 2.0) for x in x_as]
+    XA, XB = np.repeat(x_as, [len(x) for x in x_bs]), np.concatenate(x_bs)
+    k = (XB - XA) / (Yb0 - Ya0)
+    HA, HB = end_h(top_a, XA, -k), end_h(top_b, XB, k)
+    tall = np.minimum(HA, HB) >= 10
+    free = clear_of(XA, -k, blk_a) & clear_of(XB, k, blk_b)
+    if not (tall & free).any():
+        raise NoRoom(f"no room for a fin between {A['tid']} and {B['tid']}: {(~tall).sum()} positions under 10 mm tall, "
+                     f"{(tall & ~free).sum()} blocked by posts or lettering")
+    # tallest first; among equals, nearest the two top points
+    score = HA + HB - 0.2 * np.hypot(XB - XA, Yb0 - Ya0) - off_mid(XA, XB)
+    cands = sorted(zip(score[tall & free], XA[tall & free], XB[tall & free], HA[tall & free], HB[tall & free]), reverse=True)
     # How high the fin can really go: build it tall, trim it to the shells as for printing, and stop 1 mm below
     # where less than MIN_SPAN separates the backs (higher up, the tops pass each other).
     cut_fin = Manifold.batch_boolean([P["keep_gap"] for P in tiles] + [q for P in tiles for q in P["posts_gap"]]
@@ -283,83 +306,150 @@ def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=0.2, c
     up = np.array([0, 0, 1.0])
     into = SH.INTO
 
-    def fin_solid(x_a, x_b, cap=None):
-        d, length, u_a, u_b, hA, hB = fin_geom(x_a, x_b)
-        if cap is not None:
-            hA, hB = min(hA, cap), min(hB, cap)
+    def fin_solid(x_a, x_b, hA, hB):
+        d = np.array([x_b - x_a, Yb0 - Ya0]); length = float(np.linalg.norm(d)); d = d / length
+        u_a = lambda z: (ya(z) - Ya0) / d[1]
+        u_b = lambda z: (yb(z) - Ya0) / d[1]
         ia = into / d[1]
         lo, ua0, ub0, hi = u_a(0) - ia, u_a(0), u_b(0), u_b(0) + ia
         poly = [(lo, 0.0), (hi, 0.0), (hi, hB), (ub0, hB), (ua0, hA), (lo, hA)]
         d3 = np.array([d[0], d[1], 0.0])
         M = np.column_stack([d3, up, np.cross(d3, up), [x_a, Ya0, 0.0]])
         fin = Manifold.extrude(CrossSection([poly]), SU.FIN_T).translate([0, 0, -SU.FIN_T / 2]).transform(M)
-        return fin, d, u_a, u_b, hA, hB, M, ia, length
+        return fin, d, u_a, u_b, M, ia, length
 
-    def cap_for(x_a, x_b):
-        fin, *_, hA, hB, M, ia, length = fin_solid(x_a, x_b)
-        t = fin - cut_fin
+    def cap_for(x_a, x_b, hA, hB):
+        t = fin_solid(x_a, x_b, hA, hB)[0] - cut_fin
         for z in np.arange(1.0, max(hA, hB), 1.0):
             if t.slice(float(z)).area() / SU.FIN_T < MIN_SPAN:
                 return z - 1.0
         return max(hA, hB)
     scored = []
-    for _, x_a, x_b in cands[:10]:
-        c = cap_for(x_a, x_b)
-        *_, hA, hB, M, ia, length = fin_solid(x_a, x_b, cap=c)
-        scored.append((hA + hB - off_mid(x_a, x_b), x_a, x_b, c))
-    scored.sort(reverse=True)
-    _, x_a, x_b, c = scored[0]
-    fin, d, u_a, u_b, hA, hB, M, ia, length = fin_solid(x_a, x_b, cap=c)
-    tabs = []
-    g = (SU.GAP + 1.0) / d[1]
-    # tabs from the top down: the highest sits right under the fin's top edge, so the fin is held at its top.
-    # The fin is trimmed to the shells, posts and lettering first, and every tab must reach what is left of it:
-    # one placed by the fin's planned height once stuck out of its tile into thin air (00-15 + 16-06).
-    fin_t = fin - cut_fin
-    cut_tab = Manifold.batch_boolean([P["keep_tab"] for P in tiles] + [P["text_clear"] for P in tiles], OpType.Add)
+    for _, x_a, x_b, hA, hB in cands[:10]:
+        c = cap_for(x_a, x_b, hA, hB)
+        hA, hB = min(hA, c), min(hB, c)
+        scored.append((hA + hB - off_mid(x_a, x_b), x_a, x_b, hA, hB))
+    _, x_a, x_b, hA, hB = max(scored)
+    fin, d, u_a, u_b, M, ia, length = fin_solid(x_a, x_b, hA, hB)
 
-    def side_tabs(h, make):
-        out, z = [], h - SU.TAB / 2 - 0.75
-        while z >= 3.0 - 1e-6:
-            t = make(z)
-            if not ((t - cut_tab) ^ fin_t).is_empty():
-                out.append(t); z -= SU.TAB_EVERY
-            else:
-                z -= 0.5                               # slide down until it meets the fin
-        return out
-    tabs += side_tabs(hA, lambda z: Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_a(z) - ia, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
-    tabs += side_tabs(hB, lambda z: Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_b(z) - g, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
-    fin_info = dict(height_mm=[round(hA), round(hB)], length_mm=round(length),
-                    from_tops_mm=[round(float(x_a - apex_a)), round(float(x_b - apex_b))],
-                    from_peaks_midpoint_mm=[round(float(x_a - x_mid)), round(float(x_b - x_mid))])
-    pads = []
-    for v_, n_, d_, ys in ((va, na, da, ya), (vb, nb, db, yb)):       # pads behind each tile's bottom corners
-        on, xs_ = SU._base_face(v_, n_, d_)
-        for xc in (xs_.min() + 1.0, xs_.max() - 1.0):
+    def supports():
+        """The fin with its tabs, and the pads, trimmed to the tiles."""
+        tabs = []
+        g = (SU.GAP + 1.0) / d[1]
+        # tabs from the top down: the highest sits right under the fin's top edge, so the fin is held at its top.
+        # The fin is trimmed to the shells, posts and lettering first, and every tab must reach what is left of it:
+        # one placed by the fin's planned height once stuck out of its tile into thin air (00-15 + 16-06).
+        fin_t = fin - cut_fin
+        cut_tab = Manifold.batch_boolean([P["keep_tab"] for P in tiles] + [P["text_clear"] for P in tiles], OpType.Add)
+
+        def side_tabs(h, make):
+            out, z = [], h - SU.TAB / 2 - 0.75
+            while z >= 3.0 - 1e-6:
+                t = make(z)
+                if not ((t - cut_tab) ^ fin_t).is_empty():
+                    out.append(t); z -= SU.TAB_EVERY
+                else:
+                    z -= 0.5                               # slide down until it meets the fin
+            return out
+        tabs += side_tabs(hA, lambda z: Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_a(z) - ia, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
+        tabs += side_tabs(hB, lambda z: Manifold.cube([g + ia, SU.TAB, SU.TAB]).translate([u_b(z) - g, z - SU.TAB / 2, -SU.TAB / 2]).transform(M))
+        pads = [pad for pad, _ in plate_pads]
+        return SH.trim_supports(dict(fins=[fin], tabs=tabs, pads=pads), tiles)
+    plate_pads = []                                     # behind each tile's bottom corners
+    for xs, n_, d_, ys in ((xa, na, da, ya), (xb, nb, db, yb)):
+        for xc in (xs.min() + 1.0, xs.max() - 1.0):
             pad = Manifold.cylinder(SU.PAD[1], SU.PAD[0] * 1.3, SU.PAD[0] * 1.3, 48).translate([xc, ys(0.0), 0])
-            pads.append(pad.trim_by_plane(n_.tolist(), d_ - into))
-    say(f"fin: {fin_info}")
-    sup = SH.trim_supports(dict(fins=[fin], tabs=tabs, pads=pads), tiles)
-    out = _clean(A["K"] + B["K"] + sup, again=True)
+            pad = pad.trim_by_plane(n_.tolist(), d_ - into)
+            plate_pads.append((pad, SU.arrays(pad)[0]))
+    xy = np.vstack([va, vb] + [v for _, v in plate_pads])[:, :2]
+    side = min(float(np.ptp(xy @ np.array(T), axis=0).max()) for T in       # as it stands, and turned 45 degrees
+               (np.eye(2), np.array([[1, -1], [1, 1]]) / math.sqrt(2)))
+    return SimpleNamespace(
+        offset=offset, tiles=tiles, moved=moved, shift=shift, supports=supports, base_gap=float(yb(0) - ya(0)), side=side,
+        low=float(min(hA, hB)), off_middle=float(max(abs(x_a - x_mid), abs(x_b - x_mid))),
+        fin=dict(height_mm=[round(hA), round(hB)], length_mm=round(length),
+                 from_tops_mm=[round(float(x_a - apex_a)), round(float(x_b - apex_b))],
+                 from_peaks_midpoint_mm=[round(float(x_a - x_mid)), round(float(x_b - x_mid))]))
+
+
+def best_place(A, B, clear, cfg, say=print):
+    """The placement whose fin braces both tiles highest: each of OFFSETS is tried, and the tallest fin (by its
+    shorter end, less a little for standing off the middle) that fits the plate wins."""
+    best = None
+    for o in OFFSETS:
+        try:
+            t = place(A, B, o, clear, cfg)
+        except NoRoom:
+            say(f"  offset {o:+.1%}: no room for a fin")
+            continue
+        fits = t.side <= PLATE_MAX
+        score = t.low - TRIAL_CENTRE_W * t.off_middle
+        say(f"  offset {o:+.1%}: fin {t.fin['height_mm'][0]}/{t.fin['height_mm'][1]} mm, {t.off_middle:.0f} mm off the middle"
+            + ("" if fits else f"; too long for the plate ({t.side:.0f} mm)"))
+        if fits and (best is None or score > best[0]):
+            best = (score, t)
+    if best is None:
+        raise NoRoom(f"no offset from {min(OFFSETS):+.0%} to {max(OFFSETS):+.0%} gives {A['tid']} and {B['tid']} a fin and fits the plate")
+    say(f"offset {best[1].offset:+.1%} chosen")
+    return best[1]
+
+
+def build_pair(ctx: Context, tids, out_dir, spacing=SH.SPACING_MM, offset=None, clear=2.0, stl=False, say=print,
+               name_suffix=""):
+    """Two shells back to back, one fin between them. Returns (path, info). offset None: best_place picks it.
+
+    Placing needs only the backs, so it is done on light copies (a coarse mesh, the same back exactly). The full
+    tiles, millions of triangles each, are cut one at a time and then left alone until the two are joined."""
+    full, light = [], []
+    for tid, flip in zip(tids, (False, True)):
+        P = ctx.shell(tid, spacing)
+        pieces = {k: P[k] for k in ("tid", "plain", "all_posts", "ids", "S_id", "A", "corners", "ctrl")}
+        wall = P["stand_info"]["wall"]
+        pieces["plain"].num_tri()                       # cut now, so the solid tile can go
+        del P
+        full.append(pieces)
+        light.append(_face(ctx.shell(tid, max(spacing, LIGHT_SPACING), pieces["ctrl"], wall), flip))
+        say(f"{tid} cut")
+    if offset is None:
+        say(f"trying {len(OFFSETS)} offsets")
+        at = best_place(*light, clear, ctx.cfg, say)
+    else:
+        at = place(*light, offset, clear, ctx.cfg)
+    for tid, off in at.moved.items():
+        say(f"{tid}: label moved {'off the back: no room' if off == 'nowhere' else f'by ({off[0]:.0f}, {off[1]:.0f}) mm'}, out of the fin's way")
+    say(f"second tile placed {at.shift:.2f} mm along")
+    say(f"fin: {at.fin}")
+    sup = at.supports()
+    del light
+    up = np.array([0, 0, 1.0])
+    Ks, tiles = [], []
+    for P, Q in zip(full, at.tiles):                    # the full tiles, where their light copies stand
+        text = SH._vcarve(P["tid"], P["corners"], P["ctrl"], SH.DEGREE, ctx.cfg, at=Q.get("text_at", (0.0, 0.0))).transform(P["A"])
+        K = P["plain"].transform(Q["X"])
+        centre = np.asarray(K.bounding_box()).reshape(2, 3).mean(0)
+        Ks.append(K - (text - P["all_posts"]).transform(Q["X"]))        # not measured carved: that would cut it twice
+        tiles.append(dict(tid=P["tid"], ids=P["ids"], S_id=P["S_id"], centre=centre, R=Q["R"]))
+    del full, P, K
+    out = Ks[0] + Ks[1] + sup
+    del Ks
+    out = _clean(out, again=True)
     # on the plate: turned 45 degrees if it is too long for it
     bb = out.bounding_box()
     turn = np.eye(3)
-    if max(bb[3] - bb[0], bb[4] - bb[1]) > 250:
+    if max(bb[3] - bb[0], bb[4] - bb[1]) > PLATE_MAX:
         c, s = np.cos(np.radians(45)), np.sin(np.radians(45))
         turn = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
         out = out.transform(np.column_stack([turn, np.zeros(3)]))
-        for P in tiles:
-            P["R"] = turn @ P["R"]; P["K"] = P["K"].transform(np.column_stack([turn, np.zeros(3)]))
     bb = out.bounding_box()
     sh = np.array([-(bb[0] + bb[3]) / 2, -(bb[1] + bb[4]) / 2, -bb[2]])
     out = out.translate(sh.tolist())
-    tdirs = [(np.mean(np.asarray(P["K"].bounding_box()).reshape(2, 3), 0) + sh, P["R"] @ up) for P in tiles]
-    name = f"shellpair_{A['tid']}_{B['tid']}_offset{int(round(offset * 100))}_1fins" + name_suffix
-    path = _write(out, tiles, tdirs, name, out_dir, stl, say)
+    tdirs = [(turn @ P["centre"] + sh, turn @ P["R"] @ up) for P in tiles]
+    name = f"shellpair_{tids[0]}_{tids[1]}_offset{round(at.offset * 100, 1):g}_1fins" + name_suffix
     bb = out.bounding_box()
-    return path, dict(base_gap_at_plate_mm=round(yb(0) - ya(0), 1), fin=fin_info,
-                      footprint_mm=[round(bb[3] - bb[0]), round(bb[4] - bb[1])], height_mm=round(bb[5], 1),
-                      pieces=len(out.decompose()), volume_cm3=round(out.volume() / 1000, 1))
+    info = dict(base_gap_at_plate_mm=round(at.base_gap, 1), fin=at.fin,
+                footprint_mm=[round(bb[3] - bb[0]), round(bb[4] - bb[1])], height_mm=round(bb[5], 1),
+                pieces=len(out.decompose()), volume_cm3=round(out.volume() / 1000, 1))
+    return _write(out, tiles, tdirs, name, out_dir, stl, say), info
 
 
 def build_single(ctx: Context, tid, out_dir, spacing=SH.SPACING_MM, stl=False, say=print, name_suffix=""):

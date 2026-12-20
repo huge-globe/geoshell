@@ -214,8 +214,8 @@ def hex_pockets(m: Manifold, R: np.ndarray) -> Manifold:
     return m - Manifold.batch_boolean(cuts, OpType.Add)
 
 
-def overhang_score(m: Manifold, R: np.ndarray) -> float:
-    """Steep terrain undersides once stood up by R: area x degrees past OVERHANG_FROM (mm2 deg).
+def overhang_score(m: Manifold, Rs) -> list:
+    """Steep terrain undersides once stood up by each rotation in Rs: area x degrees past OVERHANG_FROM (mm2 deg).
 
     Terrain is what faced up in the flat print frame. Steep undersides print rough standing up; the sphere's
     curvature tilts the tile back more the higher up it goes, so the wall that puts the steep features higher
@@ -224,34 +224,39 @@ def overhang_score(m: Manifold, R: np.ndarray) -> float:
     t = v[f]
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     a = 0.5 * np.linalg.norm(n, axis=1)
+    del v, f, t
     n = n / (2 * a[:, None] + 1e-12)
     terrain = n[:, 2] > 0.05
-    nz = (n[terrain] @ R.T)[:, 2]
-    ang = np.degrees(np.arcsin(np.clip(-nz, 0, 1)))
-    return float((a[terrain] * np.clip(ang - OVERHANG_FROM, 0, None)).sum())
+    n, a = n[terrain], a[terrain]
+    out = []
+    for R in Rs:
+        ang = np.degrees(np.arcsin(np.clip(-(n @ R.T)[:, 2], 0, 1)))
+        out.append(float((a * np.clip(ang - OVERHANG_FROM, 0, None)).sum()))
+    return out
 
 
-def standing(tile: Manifold, globe_from_print: np.ndarray, cfg: G.Config, tid: str):
+def standing(tile: Manifold, globe_from_print: np.ndarray, cfg: G.Config, tid: str, wall=None):
     """The tile stood on the side wall that leaves the least steep underside (among walls with a decent
     footprint), that wall's relief filled flush, pockets reshaped. Returns the solid, the rotation from the
-    print frame, and which wall."""
+    print frame, and which wall. wall: stand it on that one instead (a light copy follows its full tile)."""
     lay = G.Layout(cfg)
     corners = lay.by_id[tid].corners
     Rg, tg = globe_from_print[:3, :3], globe_from_print[:3, 3]
     origin = Rg.T @ (-tg)                                   # the globe's centre, in the tile's print frame
-    cands = []
-    for k in range(3):
+    up_on = lambda R: tile.transform(np.column_stack([R, np.zeros(3)])).translate([0, 0, -float((R @ origin)[2])])
+    cands = []                                              # (the wall's plane passes through the globe's centre)
+    for k in range(3) if wall is None else (wall,):
         a, b, c = corners[k], corners[(k + 1) % 3], corners[(k + 2) % 3]
         n = np.cross(a, b); n /= np.linalg.norm(n)
         if n @ c > 0:
             n = -n                                          # outward, away from the tile
         R = rotation_to(Rg.T @ n, np.array([0.0, 0.0, -1.0]))   # that wall face down
-        z0 = float((R @ origin)[2])                         # the wall's plane passes through the globe's centre
-        m = tile.transform(np.column_stack([R, np.zeros(3)])).translate([0, 0, -z0])
-        area = m.slice(FILL).area()
-        cands.append((area, k, m, R, overhang_score(tile, R)))
+        cands.append((up_on(R).slice(FILL).area(), k, R))   # a stood tile is big: keep none but the winner
     biggest = max(c[0] for c in cands)
-    area, k, m, R, score = min((c for c in cands if c[0] >= FOOT_MIN * biggest), key=lambda c: c[4])
+    cands = [c for c in cands if c[0] >= FOOT_MIN * biggest]
+    scores = overhang_score(tile, [c[2] for c in cands]) if len(cands) > 1 else [0.0]
+    area, k, R = cands[int(np.argmin(scores))]
+    m = up_on(R)
     m = m + Manifold.extrude(m.slice(FILL), FILL + 0.01).translate([0, 0, -0.005])   # fill the relief flush
     m = hex_pockets(m, R) if POCKET_HEX else teardrop_pockets(m, R)
     return m, R, dict(wall=k, footprint_mm2=round(area, 1))

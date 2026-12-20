@@ -312,8 +312,9 @@ def _vcarve(tid, corners, ctrl, d, cfg, extra=0.6, at=(0.0, 0.0)):
     return Manifold.batch_boolean(hulls, OpType.Add)
 
 
-def tile_parts(tid, cfg, glob, elev, plan, back: Back):
-    """Solid tile, its back fit and everything needed to cut a shell from it, in the print frame."""
+def tile_parts(tid, cfg, glob, elev, plan, back: Back, ctrl=None):
+    """Solid tile, its back fit and everything needed to cut a shell from it, in the print frame.
+    ctrl: use this back instead of fitting one (a light copy of a tile must have exactly its back)."""
     lay = G.Layout(cfg)
     t = lay.by_id[tid]
     if any(abs(abs(c[2]) - 1) < 1e-9 for c in t.corners):
@@ -323,7 +324,7 @@ def tile_parts(tid, cfg, glob, elev, plan, back: Back):
     corners = np.array(t.corners)
     n_top = len(mesh["top"])
     top = np.asarray(mesh["verts"])[:n_top]
-    ctrl, fit = back.tile(corners, top)
+    ctrl, fit = back.tile(corners, top) if ctrl is None else (ctrl, None)
     # classify the tile's own triangles: terrain, seam walls, the rest
     V = np.asarray(mesh["verts"], float); F = np.asarray(mesh["tris"], np.int64)
     terrain = (F < n_top).all(1)
@@ -343,10 +344,10 @@ def tile_parts(tid, cfg, glob, elev, plan, back: Back):
                 solid_cm3=round(S.volume() / 1000, 1))
 
 
-def standing_shell(P):
+def standing_shell(P, wall=None):
     """Stand the solid tile up (standing.standing), then cut the shell from it in the standing frame."""
     cfg, T = P["cfg"], P["T"]
-    m, R, info = SU.standing(P["S"], P["globe_from_print"], cfg, P["tid"])
+    m, R, info = SU.standing(P["S"], P["globe_from_print"], cfg, P["tid"], wall)
     Rg, tg = P["globe_from_print"][:3, :3], P["globe_from_print"][:3, 3]
     z0 = float((R @ (Rg.T @ (-tg)))[2])
     A = np.column_stack([R @ T[:3, :3], R @ T[:3, 3] - [0, 0, z0]])     # globe -> standing
@@ -360,9 +361,12 @@ def standing_shell(P):
     posts_gap = _posts(P["pins"], A, Rp + SU.GAP)
     text = _vcarve(P["tid"], P["corners"], P["ctrl"], d, cfg).transform(A)
     text_clear = _text_clearance(P["tid"], P["corners"], P["ctrl"], d, cfg, widen=0.6).transform(A)
-    K = ((m ^ keep0) - text) + (m ^ Manifold.batch_boolean(posts, OpType.Add))   # the cut's flat floor sets its depth
+    # The shell: the solid tile within the back's region or a post. The small shapes are joined first, so the big
+    # tile is cut once. plain: the same without the lettering, which a pair carves once it knows where the fin goes.
+    all_posts = Manifold.batch_boolean(posts, OpType.Add)
+    K, plain = m ^ ((keep0 - text) + all_posts), m ^ (keep0 + all_posts)
     P.update(m=m, R=R, A=A, keep0=keep0, keep_gap=keep_gap, keep_tab=keep_tab, posts=posts, posts_gap=posts_gap,
-             text_clear=text_clear ^ reg(-SU.GAP - 0.5), K=K, stand_info=info,
+             text_clear=text_clear ^ reg(-SU.GAP - 0.5), K=K, plain=plain, all_posts=all_posts, stand_info=info,
              ids=dict(back=keep0.original_id(), posts=[p.original_id() for p in posts]))
     return P
 
@@ -467,6 +471,7 @@ def write_3mf(path, v, f, code, name):
     tail = ('</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n'
             '<item objectid="1" transform="1 0 0 0 1 0 0 0 1 128 128 0" printable="1"/>\n</build>\n</model>\n')
     step = 200_000
+    line = {k: '<triangle v1="%d" v2="%d" v3="%d"' + (f' paint_seam="{k}"' if k else "") + "/>\n" for k in ("", ENFORCE, BLOCK)}
 
     def entry(name):                                              # fixed timestamps: the same tile, the same file
         zi = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
@@ -479,10 +484,9 @@ def write_3mf(path, v, f, code, name):
         with z.open(entry("3D/3dmodel.model"), "w") as out:       # no ZIP64: Bambu Studio reads it as empty
             out.write(head.encode())
             for i in range(0, len(v), step):
-                out.write("".join(f'<vertex x="{a:.4f}" y="{b:.4f}" z="{c:.4f}"/>\n' for a, b, c in v[i:i + step]).encode())
+                part = v[i:i + step]
+                out.write(('<vertex x="%.4f" y="%.4f" z="%.4f"/>\n' * len(part) % tuple(part.ravel().tolist())).encode())
             out.write(b"</vertices>\n<triangles>\n")
             for i in range(0, len(f), step):
-                out.write("".join(
-                    (f'<triangle v1="{a}" v2="{b}" v3="{c}" paint_seam="{k}"/>\n' if k else f'<triangle v1="{a}" v2="{b}" v3="{c}"/>\n')
-                    for (a, b, c), k in zip(f[i:i + step].tolist(), code[i:i + step])).encode())
+                out.write(("".join([line[k] for k in code[i:i + step]]) % tuple(f[i:i + step].ravel().tolist())).encode())
             out.write(tail.encode())

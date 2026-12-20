@@ -35,7 +35,8 @@ def main(argv=None):
     sp = sub.add_parser("tiles", help="one tile, or two as a back-to-back pair")
     sp.add_argument("tile", nargs="+", help="tile ids, e.g. 00-12 00-13")
     sp.add_argument("--spacing", type=float, help="mesh spacing on the surface, mm (default 0.1; 0.3 for a quick look)")
-    sp.add_argument("--offset", type=float, default=0.2, help="pair: slide along the plate, as a share of the base length")
+    sp.add_argument("--offset", type=float, help="pair: slide along the plate, as a share of the base length, "
+                    "negative for the other way (default: try both ways and keep the tallest fin)")
     sp.add_argument("--clear", type=float, default=2.0, help="pair: closest the two shells come, mm")
     sp.add_argument("--stl", action="store_true", help="also write an .stl (large; the .3mf is what gets printed)")
     sp.add_argument("--out", default=os.path.join("build", "tiles"))

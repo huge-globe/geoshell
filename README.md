@@ -10,8 +10,8 @@ The round posts on the far tile's back take its steel pins.</sub></p>
 
 ## Where are the .3mf / .stl files?
 
-There aren't any here, on purpose. Each pair of tiles is a 105-125 MB `.3mf` (about 12 million triangles), and
-the whole globe is 160 pairs: roughly 18 GB, which is too big for GitHub (a single file can't exceed 100 MB).
+There aren't any here, on purpose. Each pair of tiles is a 70-120 MB `.3mf` (millions of triangles), and
+the whole globe is 160 pairs: roughly 15 GB, which is too big for GitHub (a single file can't exceed 100 MB).
 And most people want a different size anyway. So this repo has the code that makes them, and you build the
 tiles you want, at the size you want. Your first tile, from nothing:
 
@@ -19,7 +19,7 @@ tiles you want, at the size you want. Your first tile, from nothing:
     pip install -r requirements.txt
     python -m geoshell data                  # one time: downloads ~2.4 GB of elevation data (takes hours, resumable)
     python -m geoshell find 46.5 10          # which tile covers a place -> 00-12 (the Alps)
-    python -m geoshell tiles 00-12 00-13     # -> build/tiles/shellpair_00-12_00-13_offset20_1fins.3mf
+    python -m geoshell tiles 00-12 00-13     # -> build/tiles/shellpair_00-12_00-13_offset..._1fins.3mf
 
 Open the `.3mf` in Bambu Studio (or any slicer), set **Seam position: Nearest** and supports off, and print
 (the full settings are under [Printing](#printing)). For a half-size globe, add `--diameter-mm 750` before `tiles`.
@@ -49,8 +49,9 @@ and the printed hardware that holds them (frame hubs, joint plates, strut clamps
   of thin layers: no contour steps on gentle slopes. The wall it stands on is chosen to put steep undersides
   where the curvature leans them back.
 * **Pairs.** Two tiles stand back to back on one plate, offset so their tops pass each other, braced by one
-  fin that snaps off. Everything that touches the print (fins, tabs, pads, seams) is on the hidden backs.
-* **Mounting.** Each tile has three 8 x 8 mm steel pins glued into pockets on its back. The pins land on
+  fin that snaps off. The generator tries 14 offsets, sliding the tiles both ways, and keeps the one whose fin
+  braces them highest (which way is better depends on how lopsided the two tiles stand). Everything that touches the print (fins, tabs, pads, seams) is on the hidden backs.
+* **Mounting.** Each tile has three 8 x 8 mm steel pins pressed into pockets on its back. The pins land on
   magnets in printed plates at the frame's joints, so a tile pulls straight off and pushes straight back on.
   The pin pockets and the posts around them are shaped to print without supports (45 degree roofs and sides).
 * **Labels.** Each tile's number and a north arrow are V-carved into its back; each joint plate and strut
@@ -68,21 +69,22 @@ tile by tile, averaged into one 30 arc-second grid (1.9 GB). The 15" tiles are d
 the disk never holds more than the grid plus one tile. It takes hours; if it stops, run it again and it picks
 up where it left off. It needs `curl`.
 
-Memory: a pair at full detail is about 12 million triangles and needs about 5 GB while it builds.
+Memory: a pair at full detail is about 7 million triangles and needs about 5.5 GB while it builds.
 
 ## Commands
 
     python -m geoshell find 46.5 10               # which tile covers a place (prints 00-12: the Alps)
-    python -m geoshell tiles 00-12 00-13          # a pair -> build/tiles/shellpair_00-12_00-13_offset20_1fins.3mf
+    python -m geoshell tiles 00-12 00-13          # a pair -> build/tiles/shellpair_00-12_00-13_offset..._1fins.3mf
     python -m geoshell tiles 14-11                # one tile on its own, with its own fins
     python -m geoshell tiles 00-12 00-13 --spacing 0.3   # a quick, coarse look
+    python -m geoshell tiles 00-12 00-13 --offset 0.2    # slide the tiles by a set amount (default: the best is searched for)
     python -m geoshell hubs                       # build/hubs: hub bodies, caps, lids, and each hub's set of pin plugs
     python -m geoshell joints --tile 00-12        # build/joints: the plates and stalks or spacers under a tile
     python -m geoshell joints --all               # every joint on the globe
     python -m geoshell pinguide                   # build/jigs: guides for gluing pins into older round pockets
 
 Tile ids run from `00-00` to `19-15` (icosahedron face, then tile). Polar tiles (one corner on a pole) are
-not supported yet. A pair takes a few minutes to build; the same inputs always give the same files.
+not supported yet. A pair takes about two minutes to build; the same inputs always give the same files.
 
 Options for every command: `--data-dir` (default `./data`), `--diameter-mm`, `--exaggeration`.
 
@@ -96,8 +98,9 @@ Bambu Studio 2.08, Bambu PETG Basic.
 "geoshell 0.08mm Vertical Tiles" and "geoshell 0.16mm Vertical Tiles", and a filament preset, "geoshell PETG
 Basic". They build on Bambu's own P2S presets, so for another printer, copy the settings from the tables below.
 
-**Layer height:** 0.08 mm for tiles with land (mountains keep their detail); 0.16 mm for open ocean and very
-flat land (about 40% faster, and gentle slopes print smoother and glossier).
+**Layer height:** 0.08 mm for tiles with mountains or rugged coast anywhere on them, even a mostly-sea tile (they
+keep their detail); 0.16 mm for open ocean and very flat land (about 40% faster, and gentle slopes print smoother
+and glossier).
 
 **Process.** Start from Bambu's **"0.08mm High Quality @BBL P2S"** for both (for 0.16 mm, change only the
 layer height and the top layers, so the slower high-quality speeds stay), then change:
@@ -124,8 +127,8 @@ Notes:
 * **Why Seam: Nearest:** the file paints the seams onto the backs, but Bambu Studio's desktop app ignores
   painting in files it didn't write, and the default seam lands on the terrain. Check the seam preview:
   nothing should be on the terrain.
-* A land pair at 0.08 mm takes about 17-19 hours and 172-180 g; an ocean pair at 0.16 mm about 11 hours and
-  183 g. Prints have run 5-15% longer than the slicer's estimate.
+* A land pair at 0.08 mm takes about 13-19 hours and 137-180 g; an ocean pair at 0.16 mm about 8-11 hours and
+  170-200 g. Prints have run 5-15% longer than the slicer's estimate.
 * The fin and tabs snap off by hand; the marks they leave are on the backs, inside the globe.
 
 ## The frame and hardware
@@ -154,11 +157,12 @@ Notes:
 
 What has been printed and works: tile pairs on land at 0.08 mm and on the ocean floor at 0.16 mm (the edges
 of neighbouring tiles match in curvature and terrain), the volcano-shaped pin posts, the V-carved labels, the
-hub, and the screw and pin fits.
+hub, the screw and pin fits, and the strut clamp, stalk and plates (the first tiles are up on the frame).
 
 Not yet proven:
 
-* The hub's load test (a strut carries up to about 300 N), and the strut clamp and stalk.
+* The hub's load test (a strut carries up to about 300 N).
+* The automatic offset for pairs: every pair printed so far used `--offset 0.2`.
 * Polar tiles, the polar hubs' fixings to the axle, and the stand: not in this release.
 * The strut specification (lengths and hole positions) is not in this release yet.
 * Other sizes: `--diameter-mm 750` builds, but nobody has printed one. The pins, magnets, plates and shell
